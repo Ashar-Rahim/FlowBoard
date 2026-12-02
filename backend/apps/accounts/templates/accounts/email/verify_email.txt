@@ -1,0 +1,10 @@
+{% autoescape off %}Hi {{ name }},
+
+Welcome to FlowBoard! Confirm your email address by opening this link:
+
+{{ link }}
+
+The link expires in {{ days }} days. If you didn't create an account, ignore this email.
+
+— The FlowBoard team
+{% endautoescape %}

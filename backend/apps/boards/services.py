@@ -1,0 +1,610 @@
+"""Board services: boards, members, stars, labels, custom fields, copy/templates."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.accounts.models import User
+from apps.cards.models import (
+    Card,
+    CardLabel,
+    CardMember,
+    Checklist,
+    ChecklistItem,
+    CustomFieldDef,
+    CustomFieldType,
+    CustomFieldValue,
+    List,
+)
+from apps.realtime.broadcast import notify_user
+from apps.workspaces.models import Workspace, WorkspaceMembership, WorkspaceRole
+from common.exceptions import ServiceError
+from common.ordering import place
+from common.permissions import can_view_board, require_board, require_workspace
+from common.services import apply_changes, bump, check_version, emit, get_or_404, lock
+
+from .models import (
+    Board,
+    BoardCollection,
+    BoardMember,
+    BoardRole,
+    BoardStar,
+    BoardVisibility,
+    Label,
+    LabelColor,
+)
+
+DEFAULT_LABEL_COLORS = [
+    LabelColor.GREEN,
+    LabelColor.YELLOW,
+    LabelColor.ORANGE,
+    LabelColor.RED,
+    LabelColor.PURPLE,
+    LabelColor.BLUE,
+]
+
+
+def board_payload(board: Board) -> dict:
+    from .serializers import BoardSerializer
+
+    return BoardSerializer(board).data
+
+
+def _emit_board(
+    board: Board,
+    verb: str,
+    *,
+    actor: User,
+    data: dict | None = None,
+    event: str | None = None,
+    extra: dict | None = None,
+) -> None:
+    """Activity `verb` + broadcast `event` (defaults to the verb) with the fresh board."""
+    payload = {"board": board_payload(board), **(extra or {})}
+    emit(board.pk, event or verb, payload, actor=actor, verb=verb, data=data)
+
+
+def _member_payload(member: BoardMember) -> dict:
+    from .serializers import BoardMemberSerializer
+
+    return BoardMemberSerializer(member).data
+
+
+def _touch(board: Board) -> None:
+    """Bump the board version after a change to one of its parts (labels, members...)."""
+    bump(board)
+    board.save(update_fields=["version", "updated_at"])
+
+
+def _collection(workspace: Workspace, collection_id: Any) -> BoardCollection | None:
+    if collection_id is None:
+        return None
+    return get_or_404(
+        BoardCollection.objects, "collection_id", pk=collection_id, workspace=workspace
+    )
+
+
+# ------------------------------------------------------------------------ boards
+
+
+@transaction.atomic
+def create_board(
+    *,
+    actor: User,
+    workspace: Workspace,
+    title: str,
+    description: str = "",
+    visibility: str = BoardVisibility.WORKSPACE,
+    background_color: str | None = None,
+    collection_id: Any = None,
+    is_template: bool = False,
+    default_labels: bool = True,
+) -> Board:
+    """Create a board; the creator becomes its admin. Guests can't create boards."""
+    require_workspace(actor, workspace, "member")
+    board = Board.objects.create(
+        workspace=workspace,
+        title=title.strip(),
+        description=description,
+        visibility=visibility,
+        background_color=background_color or "#0079bf",
+        collection=_collection(workspace, collection_id),
+        is_template=is_template,
+        created_by=actor,
+    )
+    BoardMember.objects.create(board=board, user=actor, role=BoardRole.ADMIN)
+    if default_labels:
+        Label.objects.bulk_create(Label(board=board, color=c) for c in DEFAULT_LABEL_COLORS)
+    _emit_board(board, "board.created", actor=actor)
+    return board
+
+
+@transaction.atomic
+def update_board(*, actor: User, board: Board, version: int | None = None, **changes: Any) -> Board:
+    """Edit board fields. Visibility and template flag need board admin."""
+    admin_only = {"visibility", "is_template"} & set(changes)
+    require_board(actor, board, "admin" if admin_only else "edit")
+    locked = lock(Board.objects, board.pk)
+    check_version(locked, version)
+    if "collection_id" in changes:
+        locked.collection = _collection(locked.workspace, changes.pop("collection_id"))
+    old_title = locked.title
+    changed = apply_changes(locked, changes)
+    bump(locked)
+    locked.save()
+    data: dict[str, Any] = {"fields": changed}
+    if "title" in changed:
+        data.update(old_title=old_title, title=locked.title)
+    _emit_board(locked, "board.updated", actor=actor, data=data)
+    return locked
+
+
+@transaction.atomic
+def close_board(*, actor: User, board: Board, version: int | None = None) -> Board:
+    require_board(actor, board, "admin")
+    locked = lock(Board.objects, board.pk)
+    check_version(locked, version)
+    locked.closed_at = timezone.now()
+    bump(locked)
+    locked.save()
+    _emit_board(locked, "board.closed", actor=actor)
+    return locked
+
+
+@transaction.atomic
+def reopen_board(*, actor: User, board: Board) -> Board:
+    require_board(actor, board, "admin", allow_closed=True)
+    locked = lock(Board.objects, board.pk)
+    if locked.closed_at is None:
+        raise ServiceError("This board is not closed.", code="not_closed")
+    locked.closed_at = None
+    bump(locked)
+    locked.save()
+    _emit_board(locked, "board.reopened", actor=actor)
+    return locked
+
+
+@transaction.atomic
+def delete_board(*, actor: User, board: Board) -> None:
+    """Soft delete (board admins). The board disappears from every listing."""
+    require_board(actor, board, "admin", allow_closed=True)
+    locked = lock(Board.objects, board.pk)
+    locked.deleted_at = timezone.now()
+    bump(locked)
+    locked.save()
+    _emit_board(locked, "board.deleted", actor=actor)
+
+
+def star_board(*, actor: User, board: Board) -> None:
+    require_board(actor, board, "view")
+    BoardStar.objects.get_or_create(user=actor, board=board)
+
+
+def unstar_board(*, actor: User, board: Board) -> None:
+    require_board(actor, board, "view")
+    BoardStar.objects.filter(user=actor, board=board).delete()
+
+
+# ----------------------------------------------------------------------- members
+
+
+def _admin_count(board: Board) -> int:
+    return BoardMember.objects.filter(board=board, role=BoardRole.ADMIN).count()
+
+
+@transaction.atomic
+def add_board_member(
+    *,
+    actor: User,
+    board: Board,
+    user_id: Any = None,
+    email: str | None = None,
+    role: str = BoardRole.MEMBER,
+) -> BoardMember:
+    """Add a user to the board. Non-workspace users join the workspace as guests."""
+    require_board(actor, board, "admin")
+    lookup = {"pk": user_id} if user_id else {"email__iexact": (email or "").strip()}
+    user = get_or_404(User.objects, "user_id" if user_id else "email", is_active=True, **lookup)
+    WorkspaceMembership.objects.get_or_create(
+        workspace_id=board.workspace_id, user=user, defaults={"role": WorkspaceRole.GUEST}
+    )
+    member, created = BoardMember.objects.get_or_create(
+        board=board, user=user, defaults={"role": role}
+    )
+    if not created:
+        raise ServiceError("This user is already a board member.", code="already_member")
+    _touch(board)
+    _emit_board(
+        board,
+        "board.member_added",
+        actor=actor,
+        data={"user_id": str(user.pk), "role": role},
+        event="member.added",
+        extra={"member": _member_payload(member)},
+    )
+    board_id = board.pk
+    transaction.on_commit(
+        lambda: notify_user(user.pk, "member.added", {"board_id": str(board_id), "role": role})
+    )
+    return member
+
+
+@transaction.atomic
+def update_board_member(*, actor: User, board: Board, user_id: Any, role: str) -> BoardMember:
+    require_board(actor, board, "admin")
+    member = get_or_404(BoardMember.objects.select_for_update(), board=board, user_id=user_id)
+    if member.role == BoardRole.ADMIN and role != BoardRole.ADMIN and _admin_count(board) <= 1:
+        raise ServiceError("A board needs at least one admin.", code="last_admin")
+    member.role = role
+    member.save(update_fields=["role", "updated_at"])
+    _touch(board)
+    _emit_board(
+        board,
+        "board.member_updated",
+        actor=actor,
+        data={"user_id": str(user_id), "role": role},
+        event="member.updated",
+        extra={"member": _member_payload(member)},
+    )
+    return member
+
+
+@transaction.atomic
+def remove_board_member(*, actor: User, board: Board, user_id: Any) -> None:
+    """Remove a member (board admins) or leave the board (anyone)."""
+    leaving = str(user_id) == str(actor.pk)
+    require_board(actor, board, "view" if leaving else "admin", allow_closed=leaving)
+    member = get_or_404(BoardMember.objects.select_for_update(), board=board, user_id=user_id)
+    if member.role == BoardRole.ADMIN and _admin_count(board) <= 1:
+        raise ServiceError("A board needs at least one admin.", code="last_admin")
+    CardMember.objects.filter(card__board=board, user_id=user_id).delete()
+    member.delete()
+    _touch(board)
+    _emit_board(
+        board,
+        "board.member_removed",
+        actor=actor,
+        data={"user_id": str(user_id)},
+        event="member.removed",
+        extra={"user_id": str(user_id)},
+    )
+    board_id = board.pk
+    transaction.on_commit(
+        lambda: notify_user(user_id, "member.removed", {"board_id": str(board_id)})
+    )
+
+
+# ------------------------------------------------------------------------ labels
+
+
+def _label_event(
+    board: Board, event: str, label: Label, actor: User, *, deleted: bool = False
+) -> None:
+    from .serializers import LabelSerializer
+
+    payload = {"id": str(label.pk)} if deleted else LabelSerializer(label).data
+    _touch(board)
+    emit(
+        board.pk,
+        event,
+        {"label": payload, "board_version": board.version},
+        actor=actor,
+        verb=event,
+        data={"label_id": str(label.pk), "name": label.name, "color": label.color},
+    )
+
+
+@transaction.atomic
+def create_label(*, actor: User, board: Board, name: str = "", color: str) -> Label:
+    require_board(actor, board, "edit")
+    label = Label.objects.create(board=board, name=name.strip(), color=color)
+    _label_event(board, "label.created", label, actor)
+    return label
+
+
+@transaction.atomic
+def update_label(*, actor: User, label: Label, **changes: Any) -> Label:
+    require_board(actor, label.board, "edit")
+    apply_changes(label, changes)
+    label.save()
+    _label_event(label.board, "label.updated", label, actor)
+    return label
+
+
+@transaction.atomic
+def delete_label(*, actor: User, label: Label) -> None:
+    board = label.board
+    require_board(actor, board, "edit")
+    pk = label.pk
+    label.delete()
+    label.pk = pk
+    _label_event(board, "label.deleted", label, actor, deleted=True)
+
+
+# ------------------------------------------------------------------ custom fields
+
+
+def _validate_field_options(type_: str, options: dict) -> dict:
+    options = options or {}
+    if not isinstance(options, dict):
+        raise ServiceError(
+            "Invalid input.", code="validation_error", fields={"options": ["Must be an object."]}
+        )
+    if type_ == CustomFieldType.DROPDOWN:
+        choices = options.get("choices")
+        ok = (
+            isinstance(choices, list)
+            and choices
+            and all(isinstance(c, dict) and c.get("id") and c.get("label") for c in choices)
+        )
+        ids = [c.get("id") for c in choices] if isinstance(choices, list) else []
+        if not ok or len(ids) != len(set(ids)):
+            raise ServiceError(
+                "Invalid input.",
+                code="validation_error",
+                fields={"options": ["Dropdowns need `choices`: [{id, label}] with unique ids."]},
+            )
+    if type_ == CustomFieldType.RATING:
+        options.setdefault("max", 5)
+        if not isinstance(options["max"], int) or not 1 <= options["max"] <= 10:
+            raise ServiceError(
+                "Invalid input.",
+                code="validation_error",
+                fields={"options": ["`max` must be 1-10."]},
+            )
+    if type_ == CustomFieldType.CURRENCY:
+        options.setdefault("code", "USD")
+    if type_ == CustomFieldType.FORMULA and not isinstance(options.get("expression"), str):
+        raise ServiceError(
+            "Invalid input.",
+            code="validation_error",
+            fields={"options": ["Formulas need an `expression`."]},
+        )
+    return options
+
+
+def _field_event(
+    board: Board, event: str, field: CustomFieldDef | dict, actor: User, name: str = ""
+) -> None:
+    from .serializers import CustomFieldDefSerializer
+
+    payload = field if isinstance(field, dict) else CustomFieldDefSerializer(field).data
+    name = name or payload.get("name", "")
+    _touch(board)
+    emit(
+        board.pk,
+        event.replace("custom_field.", "customfield."),  # activity verb keeps custom_field.*
+        {"custom_field": payload, "board_version": board.version},
+        actor=actor,
+        verb=event,
+        data={"field_id": str(payload["id"]), "field": name},
+    )
+
+
+@transaction.atomic
+def create_custom_field(
+    *,
+    actor: User,
+    board: Board,
+    name: str,
+    type: str,
+    options: dict | None = None,
+    show_on_front: bool = False,
+    after_id: Any = None,
+    before_id: Any = None,
+) -> CustomFieldDef:
+    require_board(actor, board, "edit")
+    if CustomFieldDef.objects.filter(board=board, name=name).exists():
+        raise ServiceError(
+            "Invalid input.", code="validation_error", fields={"name": ["Already exists."]}
+        )
+    position, _ = place(
+        CustomFieldDef.objects.filter(board=board), after_id=after_id, before_id=before_id
+    )
+    field = CustomFieldDef.objects.create(
+        board=board,
+        name=name,
+        type=type,
+        options=_validate_field_options(type, options or {}),
+        show_on_front=show_on_front,
+        position=position,
+    )
+    _field_event(board, "custom_field.created", field, actor)
+    return field
+
+
+@transaction.atomic
+def update_custom_field(
+    *,
+    actor: User,
+    field: CustomFieldDef,
+    after_id: Any = None,
+    before_id: Any = None,
+    **changes: Any,
+) -> CustomFieldDef:
+    require_board(actor, field.board, "edit")
+    if "type" in changes and changes["type"] != field.type:
+        raise ServiceError(
+            "A field's type can't be changed.",
+            code="validation_error",
+            fields={"type": ["Read-only."]},
+        )
+    if (
+        "name" in changes
+        and CustomFieldDef.objects.filter(board=field.board, name=changes["name"])
+        .exclude(pk=field.pk)
+        .exists()
+    ):
+        raise ServiceError(
+            "Invalid input.", code="validation_error", fields={"name": ["Already exists."]}
+        )
+    if "options" in changes:
+        changes["options"] = _validate_field_options(field.type, changes["options"])
+    if after_id or before_id:
+        field.position, _ = place(
+            CustomFieldDef.objects.filter(board=field.board).exclude(pk=field.pk),
+            after_id=after_id,
+            before_id=before_id,
+        )
+    apply_changes(field, changes)
+    field.save()
+    _field_event(field.board, "custom_field.updated", field, actor)
+    return field
+
+
+@transaction.atomic
+def delete_custom_field(*, actor: User, field: CustomFieldDef) -> None:
+    board = field.board
+    require_board(actor, board, "edit")
+    payload, name = {"id": str(field.pk)}, field.name
+    field.delete()  # values cascade
+    _field_event(board, "custom_field.deleted", payload, actor, name=name)
+
+
+# ------------------------------------------------------------------ copy/templates
+
+
+def _copy_contents(source: Board, target: Board, *, actor: User, keep_cards: bool) -> None:
+    """Copy labels, custom fields, open lists and (optionally) open cards with their
+    labels, members (if still board members), checklists and custom field values."""
+    labels = {
+        lab.pk: Label(board=target, name=lab.name, color=lab.color) for lab in source.labels.all()
+    }
+    Label.objects.bulk_create(labels.values())
+    fields = {
+        f.pk: CustomFieldDef(
+            board=target,
+            name=f.name,
+            type=f.type,
+            options=f.options,
+            show_on_front=f.show_on_front,
+            position=f.position,
+        )
+        for f in source.custom_fields.all()
+    }
+    CustomFieldDef.objects.bulk_create(fields.values())
+    lists = {
+        lst.pk: List(
+            board=target,
+            title=lst.title,
+            position=lst.position,
+            color=lst.color,
+            is_collapsed=lst.is_collapsed,
+            wip_limit=lst.wip_limit,
+        )
+        for lst in source.lists.filter(archived_at__isnull=True)
+    }
+    List.objects.bulk_create(lists.values())
+    if not keep_cards:
+        return
+
+    copy_fields = [
+        "title",
+        "description",
+        "position",
+        "start_date",
+        "due_date",
+        "due_complete",
+        "priority",
+        "cover_color",
+        "location_name",
+        "lat",
+        "lng",
+        "estimate_minutes",
+    ]
+    source_cards = list(
+        Card.objects.filter(board=source, archived_at__isnull=True, list_id__in=lists.keys())
+    )
+    cards = {
+        c.pk: Card(
+            list=lists[c.list_id],
+            board=target,
+            created_by=actor,
+            **{f: getattr(c, f) for f in copy_fields},
+        )
+        for c in source_cards
+    }
+    Card.objects.bulk_create(cards.values())
+
+    members = set(BoardMember.objects.filter(board=target).values_list("user_id", flat=True))
+    CardLabel.objects.bulk_create(
+        CardLabel(card=cards[cl.card_id], label=labels[cl.label_id])
+        for cl in CardLabel.objects.filter(card_id__in=cards.keys())
+    )
+    CardMember.objects.bulk_create(
+        CardMember(card=cards[cm.card_id], user_id=cm.user_id)
+        for cm in CardMember.objects.filter(card_id__in=cards.keys(), user_id__in=members)
+    )
+    checklists = {
+        cl.pk: Checklist(card=cards[cl.card_id], title=cl.title, position=cl.position)
+        for cl in Checklist.objects.filter(card_id__in=cards.keys())
+    }
+    Checklist.objects.bulk_create(checklists.values())
+    ChecklistItem.objects.bulk_create(
+        ChecklistItem(
+            checklist=checklists[i.checklist_id],
+            text=i.text,
+            position=i.position,
+            is_done=i.is_done,
+            due_date=i.due_date,
+            assignee_id=i.assignee_id if i.assignee_id in members else None,
+        )
+        for i in ChecklistItem.objects.filter(checklist_id__in=checklists.keys())
+    )
+    CustomFieldValue.objects.bulk_create(
+        CustomFieldValue(card=cards[v.card_id], field=fields[v.field_id], value=v.value)
+        for v in CustomFieldValue.objects.filter(card_id__in=cards.keys())
+    )
+
+
+@transaction.atomic
+def copy_board(
+    *,
+    actor: User,
+    source: Board,
+    title: str,
+    workspace: Workspace | None = None,
+    keep_cards: bool = True,
+) -> Board:
+    """Copy a board the actor can view into a workspace they are a member of."""
+    require_board(actor, source, "view")
+    target_ws = workspace or source.workspace
+    board = create_board(
+        actor=actor,
+        workspace=target_ws,
+        title=title,
+        description=source.description,
+        visibility=(
+            source.visibility if target_ws.pk == source.workspace_id else BoardVisibility.WORKSPACE
+        ),
+        background_color=source.background_color,
+        default_labels=False,
+    )
+    _copy_contents(source, board, actor=actor, keep_cards=keep_cards)
+    emit(
+        board.pk,
+        "board.copied",
+        {"board": board_payload(board)},
+        actor=actor,
+        verb="board.copied",
+        data={
+            "source_board_id": str(source.pk),
+            "source": source.title,
+            "from_template": source.is_template,
+        },
+    )
+    return board
+
+
+@transaction.atomic
+def create_from_template(
+    *, actor: User, template: Board, title: str, workspace: Workspace
+) -> Board:
+    if not template.is_template or not can_view_board(actor, template):
+        raise ServiceError("Template not found.", code="not_found", status_code=404)
+    return copy_board(
+        actor=actor, source=template, title=title, workspace=workspace, keep_cards=True
+    )

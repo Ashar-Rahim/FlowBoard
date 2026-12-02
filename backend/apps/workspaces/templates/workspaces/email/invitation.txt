@@ -1,0 +1,12 @@
+{% autoescape off %}Hi,
+
+{{ inviter }} invited you to join the "{{ workspace }}" workspace on FlowBoard.
+
+Accept the invitation here (sign up with this email address if you don't have an account yet):
+
+{{ link }}
+
+The invitation expires in {{ days }} days.
+
+— The FlowBoard team
+{% endautoescape %}
