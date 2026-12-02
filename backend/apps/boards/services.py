@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from apps.accounts.models import User
+from apps.cards.formulas import INPUT_TYPES, FormulaError, compile_formula, rename_reference
+from apps.cards.formulas import remap as remap_formula
 from apps.cards.models import (
     Card,
     CardLabel,
@@ -19,11 +23,17 @@ from apps.cards.models import (
     CustomFieldValue,
     List,
 )
+from apps.cards.services.formulas import recompute as recompute_formulas
 from apps.realtime.broadcast import notify_user
 from apps.workspaces.models import Workspace, WorkspaceMembership, WorkspaceRole
+from apps.workspaces.policies import (
+    require_email_domain,
+    require_not_deactivated,
+    require_public_allowed,
+)
 from common.exceptions import ServiceError
 from common.ordering import place
-from common.permissions import can_view_board, require_board, require_workspace
+from common.permissions import can_admin_board, can_view_board, require_board, require_workspace
 from common.services import apply_changes, bump, check_version, emit, get_or_404, lock
 
 from .models import (
@@ -33,6 +43,7 @@ from .models import (
     BoardRole,
     BoardStar,
     BoardVisibility,
+    InvitePermission,
     Label,
     LabelColor,
 )
@@ -105,6 +116,8 @@ def create_board(
 ) -> Board:
     """Create a board; the creator becomes its admin. Guests can't create boards."""
     require_workspace(actor, workspace, "member")
+    if visibility == BoardVisibility.PUBLIC:
+        require_public_allowed(actor, workspace)
     board = Board.objects.create(
         workspace=workspace,
         title=title.strip(),
@@ -124,9 +137,14 @@ def create_board(
 
 @transaction.atomic
 def update_board(*, actor: User, board: Board, version: int | None = None, **changes: Any) -> Board:
-    """Edit board fields. Visibility and template flag need board admin."""
-    admin_only = {"visibility", "is_template"} & set(changes)
+    """Edit board fields. Visibility, template flag and permissions need board admin."""
+    admin_only = {"visibility", "is_template", "comment_permission", "invite_permission"} & set(
+        changes
+    )
     require_board(actor, board, "admin" if admin_only else "edit")
+    if changes.get("visibility") == BoardVisibility.PUBLIC != board.visibility:
+        require_public_allowed(actor, board.workspace_id)
+    before = {f: getattr(board, f) for f in admin_only}
     locked = lock(Board.objects, board.pk)
     check_version(locked, version)
     if "collection_id" in changes:
@@ -139,7 +157,27 @@ def update_board(*, actor: User, board: Board, version: int | None = None, **cha
     if "title" in changed:
         data.update(old_title=old_title, title=locked.title)
     _emit_board(locked, "board.updated", actor=actor, data=data)
+    _audit_board_changes(actor, locked, before, changed)
     return locked
+
+
+def _audit_board_changes(actor: User, board: Board, before: dict, changed: list[str]) -> None:
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    if "visibility" in changed:
+        record(
+            AuditAction.BOARD_VISIBILITY, actor=actor, workspace=board.workspace_id, target=board,
+            data={"from": before["visibility"], "to": board.visibility},
+        )  # fmt: skip
+    perms = {f: {"from": before[f], "to": getattr(board, f)} for f in before if f in changed}
+    perms.pop("visibility", None)
+    perms.pop("is_template", None)
+    if perms:
+        record(
+            AuditAction.BOARD_PERMISSIONS, actor=actor, workspace=board.workspace_id,
+            target=board, data={"changes": perms},
+        )  # fmt: skip
 
 
 @transaction.atomic
@@ -176,6 +214,10 @@ def delete_board(*, actor: User, board: Board) -> None:
     bump(locked)
     locked.save()
     _emit_board(locked, "board.deleted", actor=actor)
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    record(AuditAction.BOARD_DELETED, actor=actor, workspace=locked.workspace_id, target=locked)
 
 
 def star_board(*, actor: User, board: Board) -> None:
@@ -204,10 +246,23 @@ def add_board_member(
     email: str | None = None,
     role: str = BoardRole.MEMBER,
 ) -> BoardMember:
-    """Add a user to the board. Non-workspace users join the workspace as guests."""
-    require_board(actor, board, "admin")
+    """Add a user to the board. Non-workspace users join the workspace as guests.
+
+    Board admins can always add people; members can too when the board's
+    `invite_permission` is "members" (but can't make admins)."""
+    if board.invite_permission == InvitePermission.MEMBERS and not can_admin_board(actor, board):
+        require_board(actor, board, "edit")
+        if role == BoardRole.ADMIN:
+            raise PermissionDenied("Only board admins can add admins.")
+    else:
+        require_board(actor, board, "admin")
     lookup = {"pk": user_id} if user_id else {"email__iexact": (email or "").strip()}
-    user = get_or_404(User.objects, "user_id" if user_id else "email", is_active=True, **lookup)
+    user = get_or_404(
+        User.objects, "user_id" if user_id else "email", is_active=True, is_bot=False, **lookup
+    )
+    require_not_deactivated(board.workspace_id, user.pk)
+    if not WorkspaceMembership.objects.filter(workspace_id=board.workspace_id, user=user).exists():
+        require_email_domain(board.workspace_id, user.email)
     WorkspaceMembership.objects.get_or_create(
         workspace_id=board.workspace_id, user=user, defaults={"role": WorkspaceRole.GUEST}
     )
@@ -330,7 +385,26 @@ def delete_label(*, actor: User, label: Label) -> None:
 # ------------------------------------------------------------------ custom fields
 
 
-def _validate_field_options(type_: str, options: dict) -> dict:
+def _invalid_options(message: str) -> ServiceError:
+    return ServiceError("Invalid input.", code="validation_error", fields={"options": [message]})
+
+
+def _compile_formula(board: Board, options: dict, exclude: Any = None) -> dict:
+    """Check the expression against the board's fields and store the compiled tree."""
+    decimals = options.get("decimals", 2)
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or not 0 <= decimals <= 6:
+        raise _invalid_options("`decimals` must be 0-6.")
+    fields = CustomFieldDef.objects.filter(board=board).exclude(pk=exclude)
+    try:
+        compiled = compile_formula(options.get("expression"), fields)
+    except FormulaError as exc:
+        raise _invalid_options(str(exc)) from exc
+    return compiled.options(options["expression"].strip(), decimals)
+
+
+def _validate_field_options(
+    type_: str, options: dict, board: Board | None = None, field_id: Any = None
+) -> dict:
     options = options or {}
     if not isinstance(options, dict):
         raise ServiceError(
@@ -360,13 +434,24 @@ def _validate_field_options(type_: str, options: dict) -> dict:
             )
     if type_ == CustomFieldType.CURRENCY:
         options.setdefault("code", "USD")
-    if type_ == CustomFieldType.FORMULA and not isinstance(options.get("expression"), str):
-        raise ServiceError(
-            "Invalid input.",
-            code="validation_error",
-            fields={"options": ["Formulas need an `expression`."]},
-        )
+        if not isinstance(options["code"], str) or not re.fullmatch(r"[A-Z]{3}", options["code"]):
+            raise _invalid_options("`code` must be a 3-letter ISO 4217 currency code.")
+    if type_ == CustomFieldType.FORMULA:
+        if board is None:  # pragma: no cover - callers always pass the board
+            raise _invalid_options("Formulas need a board.")
+        return _compile_formula(board, options, exclude=field_id)
     return options
+
+
+def _dependent_formulas(field: CustomFieldDef) -> list[CustomFieldDef]:
+    """Formula fields on the same board that reference `field`."""
+    return [
+        f
+        for f in CustomFieldDef.objects.filter(
+            board_id=field.board_id, type=CustomFieldType.FORMULA
+        )
+        if str(field.pk) in f.options.get("refs", [])
+    ]
 
 
 def _field_event(
@@ -411,11 +496,13 @@ def create_custom_field(
         board=board,
         name=name,
         type=type,
-        options=_validate_field_options(type, options or {}),
+        options=_validate_field_options(type, options or {}, board),
         show_on_front=show_on_front,
         position=position,
     )
     _field_event(board, "custom_field.created", field, actor)
+    if field.type == CustomFieldType.FORMULA:
+        recompute_formulas(board.pk, field_ids=[field.pk], actor=actor)
     return field
 
 
@@ -445,16 +532,32 @@ def update_custom_field(
             "Invalid input.", code="validation_error", fields={"name": ["Already exists."]}
         )
     if "options" in changes:
-        changes["options"] = _validate_field_options(field.type, changes["options"])
+        changes["options"] = _validate_field_options(
+            field.type, changes["options"], field.board, field.pk
+        )
+    old_name = field.name
     if after_id or before_id:
         field.position, _ = place(
             CustomFieldDef.objects.filter(board=field.board).exclude(pk=field.pk),
             after_id=after_id,
             before_id=before_id,
         )
-    apply_changes(field, changes)
+    changed = apply_changes(field, changes)
+    if field.type in INPUT_TYPES and "name" in changed:
+        # Keep dependent formulas readable: {Old name} becomes {New name}.
+        for formula in _dependent_formulas(field):
+            formula.options = {
+                **formula.options,
+                "expression": rename_reference(
+                    formula.options.get("expression", ""), old_name, field.name
+                ),
+            }
+            formula.save(update_fields=["options", "updated_at"])
+            _field_event(field.board, "custom_field.updated", formula, actor)
     field.save()
     _field_event(field.board, "custom_field.updated", field, actor)
+    if field.type == CustomFieldType.FORMULA and "options" in changed:
+        recompute_formulas(field.board_id, field_ids=[field.pk], actor=actor)
     return field
 
 
@@ -462,6 +565,13 @@ def update_custom_field(
 def delete_custom_field(*, actor: User, field: CustomFieldDef) -> None:
     board = field.board
     require_board(actor, board, "edit")
+    users = _dependent_formulas(field)
+    if users:
+        names = ", ".join(f.name for f in users)
+        raise ServiceError(
+            f"{field.name} is used by the formula {names}. Change the formula first.",
+            code="field_in_use",
+        )
     payload, name = {"id": str(field.pk)}, field.name
     field.delete()  # values cascade
     _field_event(board, "custom_field.deleted", payload, actor, name=name)
@@ -488,6 +598,10 @@ def _copy_contents(source: Board, target: Board, *, actor: User, keep_cards: boo
         )
         for f in source.custom_fields.all()
     }
+    new_ids = {old: f.pk for old, f in fields.items()}
+    for f in fields.values():
+        if f.type == CustomFieldType.FORMULA:
+            f.options = remap_formula(f.options, new_ids)
     CustomFieldDef.objects.bulk_create(fields.values())
     lists = {
         lst.pk: List(
@@ -497,6 +611,7 @@ def _copy_contents(source: Board, target: Board, *, actor: User, keep_cards: boo
             color=lst.color,
             is_collapsed=lst.is_collapsed,
             wip_limit=lst.wip_limit,
+            is_done=lst.is_done,
         )
         for lst in source.lists.filter(archived_at__isnull=True)
     }
@@ -526,6 +641,7 @@ def _copy_contents(source: Board, target: Board, *, actor: User, keep_cards: boo
             list=lists[c.list_id],
             board=target,
             created_by=actor,
+            completed_at=timezone.now() if lists[c.list_id].is_done else None,
             **{f: getattr(c, f) for f in copy_fields},
         )
         for c in source_cards

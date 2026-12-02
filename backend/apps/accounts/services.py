@@ -63,7 +63,11 @@ def _password_errors(password: str, user: User | None = None) -> None:
 
 
 def _complete_login(user: User) -> LoginResult:
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
     update_last_login(None, user)
+    record(AuditAction.LOGIN, actor=user, target=user)
     return LoginResult(user=user, pair=tokens.issue_pair(user))
 
 
@@ -103,6 +107,11 @@ def login(*, email: str, password: str) -> LoginResult:
     if user is None or not user.check_password(password) or not user.is_active:
         if user is None:
             User().set_password(password)  # equalise timing with the found-user path
+        else:
+            from apps.audit.models import AuditAction
+            from apps.audit.services import record
+
+            record(AuditAction.LOGIN_FAILED, actor=user, target=user)
         raise ServiceError(
             "Incorrect email or password.", code="invalid_credentials", status_code=401
         )
@@ -171,7 +180,11 @@ def reset_password(*, uid: str, token: str, new_password: str) -> User:
     _password_errors(new_password, user)
     user.set_password(new_password)  # also invalidates the reset token (hash changes)
     user.save(update_fields=["password"])
-    tokens.revoke_all_refresh_tokens(user)
+    tokens.sign_out_everywhere(user)
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    record(AuditAction.PASSWORD_CHANGED, actor=user, target=user)
     emails.send_password_changed_email(user)
     return user
 

@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.boards.models import BoardMember
 from apps.notifications import services as notifications
+from apps.reports.services import completion_for, record_transitions
 from common.exceptions import ServiceError
 from common.ordering import place
 from common.permissions import require_board
@@ -27,6 +28,7 @@ from ..models import (
 )
 from ..selectors import live_lists
 from ._common import emit_card, rebalanced_extra, retarget_cards
+from .formulas import recompute as recompute_formulas
 
 COPY_FIELDS = [
     "title",
@@ -88,6 +90,7 @@ def create_card(
         created_by=actor,
         **fields,
     )
+    card.completed_at = completion_for(card, lst)
     _validate_dates(card)
     card.save()
     emit_card(
@@ -128,6 +131,10 @@ def update_card(*, actor: User, card: Card, version: int | None = None, **change
         verb = "card.updated"
     bump(locked)
     locked.save()
+    if "estimate_minutes" in changed:
+        recompute_formulas(
+            locked.board_id, card_ids=[locked.pk], inputs=["estimate_hours"], actor=actor
+        )
     emit_card(locked, "card.updated", actor=actor, verb=verb, data=data)
     if "description" in changed:
         notifications.on_description(
@@ -164,9 +171,14 @@ def move_card(
     )
     if target.board_id != from_board_id:
         retarget_cards([locked.pk], target.board)
+    if target.pk != from_list_id:
+        locked.completed_at = completion_for(locked, target)
+        record_transitions([locked], from_list_id=from_list_id, to_list=target, actor=actor)
     locked.list, locked.board_id = target, target.board_id
     bump(locked)
     locked.save()
+    if target.board_id != from_board_id:
+        recompute_formulas(target.board_id, card_ids=[locked.pk], actor=actor)
     ids = {"from_list_id": str(from_list_id), "to_list_id": str(target.pk)}
     data = {**ids, "from_list": from_list or "", "to_list": target.title}
     if target.board_id != from_board_id:
@@ -221,7 +233,12 @@ def copy_card(
     if title:
         fields["title"] = title
     copy = Card.objects.create(
-        list=target, board_id=target.board_id, position=position, created_by=actor, **fields
+        list=target,
+        board_id=target.board_id,
+        position=position,
+        created_by=actor,
+        completed_at=completion_for(Card(), target),
+        **fields,
     )
     same_board = target.board_id == card.board_id
     if keep_labels:
@@ -264,6 +281,7 @@ def copy_card(
     )
     if not same_board:
         retarget_cards([copy.pk], target.board)
+        recompute_formulas(target.board_id, card_ids=[copy.pk], actor=actor)
     emit_card(
         copy,
         "card.created",

@@ -79,6 +79,13 @@ def delete_workspace(*, actor: User, workspace: Workspace) -> None:
         raise ServiceError(
             "Only the owner can delete a workspace.", code="permission_denied", status_code=403
         )
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    record(
+        AuditAction.WORKSPACE_DELETED, actor=actor, target=workspace,
+        data={"workspace_id": str(workspace.pk), "name": workspace.name},
+    )  # fmt: skip
     workspace.delete()
 
 
@@ -102,8 +109,17 @@ def update_member_role(
             raise ServiceError("The owner must stay an admin.", code="owner_role")
         if _admin_count(workspace) <= 1:
             raise ServiceError("A workspace needs at least one admin.", code="last_admin")
+    old = membership.role
     membership.role = role
     membership.save(update_fields=["role", "updated_at"])
+    if old != role:
+        from apps.audit.models import AuditAction
+        from apps.audit.services import record
+
+        record(
+            AuditAction.ROLE_CHANGED, actor=actor, workspace=workspace, target=membership.user,
+            data={"from": old, "to": role},
+        )  # fmt: skip
     return membership
 
 
@@ -121,6 +137,14 @@ def remove_member(*, actor: User, workspace: Workspace, user_id: Any) -> None:
         raise ServiceError("The owner can't be removed.", code="owner_role")
     if membership.role == WorkspaceRole.ADMIN and _admin_count(workspace) <= 1:
         raise ServiceError("A workspace needs at least one admin.", code="last_admin")
+    if str(user_id) != str(actor.pk):
+        from apps.audit.models import AuditAction
+        from apps.audit.services import record
+
+        record(
+            AuditAction.MEMBER_REMOVED, actor=actor, workspace=workspace, target=membership.user,
+            data={"role": membership.role},
+        )  # fmt: skip
     CardMember.objects.filter(user_id=user_id, card__board__workspace=workspace).delete()
     boards = BoardMember.objects.filter(user_id=user_id, board__workspace=workspace)
     board_ids = list(boards.values_list("board_id", flat=True))
@@ -149,6 +173,9 @@ def invite(*, actor: User, workspace: Workspace, email: str, role: str) -> Invit
     """Invite an email address. Replaces any open invitation for the same address."""
     require_workspace(actor, workspace, "admin")
     email = email.strip().lower()
+    from .policies import require_email_domain
+
+    require_email_domain(workspace, email)
     if WorkspaceMembership.objects.filter(workspace=workspace, user__email__iexact=email).exists():
         raise ServiceError(
             "Invalid input.",
@@ -168,6 +195,13 @@ def invite(*, actor: User, workspace: Workspace, email: str, role: str) -> Invit
             "days": 7,
         },
     )
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    record(
+        AuditAction.INVITATION_SENT, actor=actor, workspace=workspace, target_type="invitation",
+        target_label=email, data={"role": role},
+    )  # fmt: skip
     subject = f"{actor.get_short_name()} invited you to {workspace.name} on FlowBoard"
     transaction.on_commit(lambda: send_email.delay(email, subject, body))
     return invitation
@@ -205,6 +239,8 @@ def accept_invitation(*, actor: User, token: str) -> WorkspaceMembership:
     if not created and rank[invitation.role] > rank[membership.role]:
         membership.role = invitation.role  # upgrade (e.g. guest → member), never downgrade
         membership.save(update_fields=["role", "updated_at"])
+    # A new invitation is how admins bring back someone they deactivated.
+    invitation.workspace.deactivations.filter(user=actor).delete()
     invitation.accepted_at = timezone.now()
     invitation.save(update_fields=["accepted_at", "updated_at"])
     return membership

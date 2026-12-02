@@ -229,6 +229,7 @@ def test_preferences(as_member, member, bob, card):
         "due_soon",
         "due_passed",
         "checklist_assigned",
+        "automation",
     ]
     assert prefs[0] == {
         "type": "mentioned",
@@ -334,7 +335,7 @@ def test_daily_digest(member, bob, board, card, mailoutbox):
 
 def test_beat_schedule_is_registered(settings):
     tasks = {v["task"] for v in settings.CELERY_BEAT_SCHEDULE.values()}
-    assert tasks == {
+    assert tasks >= {
         "apps.notifications.tasks.send_due_reminders",
         "apps.notifications.tasks.send_digests",
     }

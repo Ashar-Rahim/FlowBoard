@@ -315,3 +315,124 @@ async def test_mention_reaches_the_users_socket_instantly(as_member, member, obs
     read = await next_event(me, "notification.read")
     assert read["payload"] == {"ids": [n["id"]], "unread_count": 0}
     await me.disconnect()
+
+
+async def test_formula_updates_live_when_hours_change(member, observer, board, card):
+    """The B9 check: {Hours} * {Rate} updates on other people's boards as Hours changes."""
+    as_member = client_for(member)
+
+    def setup():
+        def make(name, type_, options=None):
+            return as_member.post(
+                f"/api/v1/boards/{board.id}/custom-fields/",
+                {"name": name, "type": type_, "options": options or {}},
+                format="json",
+            ).json()["id"]
+
+        hours, rate = make("Hours", "number"), make("Rate", "currency")
+        cost = make("Cost", "formula", {"expression": "{Hours} * {Rate}"})
+        as_member.put(
+            f"/api/v1/cards/{card.id}/custom-field-values/",
+            {"field_id": rate, "value": 80},
+            format="json",
+        )
+        return hours, cost
+
+    hours, cost = await sync_to_async(setup)()
+    watcher, _ = await board_socket(observer, board)
+    await drain(watcher)
+    res = await sync_to_async(as_member.put)(
+        f"/api/v1/cards/{card.id}/custom-field-values/",
+        {"field_id": hours, "value": 2.5},
+        format="json",
+    )
+    assert res.status_code == 200
+    update = await next_event(watcher, "customfield.updated")
+    assert update["payload"]["custom_field"]["id"] == cost
+    assert update["payload"]["values"] == [{"card_id": str(card.id), "value": 200}]
+    tile = await next_event(watcher, "customfield.value_set")
+    assert tile["payload"]["card"]["custom_field_values"][cost] == 200
+    await watcher.disconnect()
+
+
+async def test_automation_changes_reach_both_clients_live(member, observer, board, card):
+    """The B10 check: moved to Done → FlowBot marks the due date complete and adds Shipped,
+    and both open boards (the mover's and a watcher's) see it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.boards.factories import LabelFactory
+
+    as_member = client_for(member)
+
+    def setup():
+        done = ListFactory(board=board, title="Done")
+        shipped = LabelFactory(board=board, name="Shipped")
+        card.due_date = timezone.now() + timedelta(days=1)
+        card.save()
+        res = as_member.post(
+            f"/api/v1/boards/{board.id}/rules/",
+            {
+                "name": "Ship on done",
+                "trigger": {"type": "card.moved_to_list", "list_id": str(done.id)},
+                "actions": [
+                    {"type": "mark_due_complete"},
+                    {"type": "add_label", "label_id": str(shipped.id)},
+                ],
+            },
+            format="json",
+        )
+        assert res.status_code == 201
+        return done, shipped
+
+    done, shipped = await sync_to_async(setup)()
+    mover, _ = await board_socket(member, board)
+    watcher, _ = await board_socket(observer, board)
+    await drain(mover)
+    await drain(watcher)
+    res = await sync_to_async(as_member.post)(
+        f"/api/v1/cards/{card.id}/move/",
+        {"list_id": str(done.id), "version": card.version},
+        format="json",
+    )
+    assert res.status_code == 200
+    for socket in (mover, watcher):
+        moved = await next_event(socket, "card.moved")
+        assert moved["payload"]["card"]["list_id"] == str(done.id)
+        updated = await next_event(socket, "card.updated")
+        assert updated["payload"]["card"]["due_complete"] is True
+        labelled = await next_event(socket, "card.label_added")
+        assert str(shipped.id) in labelled["payload"]["card"]["label_ids"]
+    await mover.disconnect()
+    await watcher.disconnect()
+
+
+async def test_deactivated_user_is_disconnected_and_token_rejected(owner, member, workspace, board):
+    """The B11 check: deactivating a member closes their open sockets (4401), and the
+    token they still hold no longer opens a socket or calls the API."""
+    from apps.realtime.consumers import CLOSE_UNAUTHENTICATED
+
+    from .conftest import token_for
+
+    token = await sync_to_async(token_for)(member)
+    board_ws, _ = await board_socket(member, board, token=token)
+    me_ws = await open_socket("/ws/me/", token=token)
+    await drain(board_ws)
+    await drain(me_ws)
+
+    res = await sync_to_async(client_for(owner).post)(
+        f"/api/v1/workspaces/{workspace.id}/members/{member.id}/deactivate/"
+    )
+    assert res.status_code == 204
+    await expect_close(board_ws, CLOSE_UNAUTHENTICATED)
+    await expect_close(me_ws, CLOSE_UNAUTHENTICATED)
+
+    again = await open_socket("/ws/me/", token=token)
+    await expect_close(again, CLOSE_UNAUTHENTICATED)
+    from rest_framework.test import APIClient
+
+    api = APIClient()
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    res = await sync_to_async(api.get)("/api/v1/auth/me/")
+    assert res.status_code == 401

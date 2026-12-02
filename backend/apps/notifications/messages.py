@@ -73,4 +73,6 @@ def message(n: Notification, tz_name: str = "UTC") -> str:
             return f"{card} is overdue (it was due {when(d.get('due_date'), tz_name)})"
         case T.CHECKLIST_ASSIGNED:
             return f"{actor} assigned you {d.get('text') or 'a checklist item'} on {card}"
+        case T.AUTOMATION:
+            return d.get("text") or f"An automation ran on {card}"
     return n.verb

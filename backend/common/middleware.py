@@ -37,3 +37,41 @@ class ClientRequestIdMiddleware:
         if value:
             response[HEADER] = value
         return response
+
+
+# ---------------------------------------------------------------- request context
+
+_request_meta: ContextVar[dict[str, str | None] | None] = ContextVar("request_meta", default=None)
+
+
+def request_meta() -> dict[str, str | None]:
+    """{"ip", "user_agent"} of the request being handled (empty outside requests)."""
+    return _request_meta.get() or {}
+
+
+def client_ip(request: HttpRequest) -> str | None:
+    """The caller's IP, trusting X-Forwarded-For only as far as NUM_PROXIES (like DRF)."""
+    from django.conf import settings
+
+    proxies = settings.REST_FRAMEWORK.get("NUM_PROXIES") or 0
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+    if proxies and hops:
+        return hops[-min(proxies, len(hops))]
+    return request.META.get("REMOTE_ADDR")
+
+
+class RequestMetaMiddleware:
+    """Remember IP and user agent for the audit log."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        token = _request_meta.set(
+            {"ip": client_ip(request), "user_agent": request.headers.get("User-Agent", "")[:300]}
+        )
+        try:
+            return self.get_response(request)
+        finally:
+            _request_meta.reset(token)

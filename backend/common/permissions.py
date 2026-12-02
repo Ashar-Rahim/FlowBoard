@@ -21,7 +21,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery, UUIDField,
 from rest_framework import permissions
 from rest_framework.exceptions import NotFound, PermissionDenied
 
-from apps.boards.models import Board, BoardMember, BoardRole, BoardVisibility
+from apps.boards.models import Board, BoardMember, BoardRole, BoardVisibility, CommentPermission
 from apps.workspaces.models import Workspace, WorkspaceMembership, WorkspaceRole
 
 BOARD_EDIT_ROLES = {BoardRole.ADMIN, BoardRole.MEMBER}
@@ -69,6 +69,10 @@ def board_access(user: Any, board: Board) -> BoardAccess:
     """The user's roles for `board`, cached on the instance per user."""
     if not getattr(user, "is_authenticated", False):
         return BoardAccess(None, None)
+    if getattr(user, "is_bot", False):
+        # FlowBot acts for automations; the engine only lets it touch the rule's board
+        # (and lists the rule's author could edit when it was saved).
+        return BoardAccess(BoardRole.ADMIN, None)
     cache = board.__dict__.setdefault("_access_cache", {})
     if user.pk not in cache:
         if getattr(board, "_access_user", None) == user.pk:
@@ -108,6 +112,31 @@ def can_edit_board(user: Any, board: Board) -> bool:
 def can_admin_board(user: Any, board: Board) -> bool:
     a = board_access(user, board)
     return a.board_role == BoardRole.ADMIN or a.workspace_role == WorkspaceRole.ADMIN
+
+
+def can_comment(user: Any, board: Board) -> bool:
+    """Per the board's comment_permission (members by default)."""
+    rule = board.comment_permission
+    if rule == CommentPermission.DISABLED:
+        return False
+    if can_edit_board(user, board):
+        return True
+    a = board_access(user, board)
+    if rule == CommentPermission.OBSERVERS:
+        return a.board_role == BoardRole.OBSERVER
+    if rule == CommentPermission.WORKSPACE:
+        return can_view_board(user, board) and (
+            a.board_role is not None or a.workspace_role in WORKSPACE_MEMBER_ROLES
+        )
+    return False
+
+
+def require_comment(user: Any, board: Board) -> None:
+    require_board(user, board, "view")
+    if board.closed_at is not None:
+        raise PermissionDenied("This board is closed.")
+    if not can_comment(user, board):
+        raise PermissionDenied("You can't comment on this board.")
 
 
 def can_view_workspace(user: Any, workspace: Workspace) -> bool:

@@ -24,6 +24,18 @@ class BoardRole(models.TextChoices):
     OBSERVER = "observer", "Observer"
 
 
+class CommentPermission(models.TextChoices):
+    DISABLED = "disabled", "Nobody"
+    MEMBERS = "members", "Board members"
+    OBSERVERS = "observers", "Board members and observers"
+    WORKSPACE = "workspace", "Anyone in the workspace who can see the board"
+
+
+class InvitePermission(models.TextChoices):
+    ADMINS = "admins", "Board admins"
+    MEMBERS = "members", "Board admins and members"
+
+
 class LabelColor(models.TextChoices):
     GREEN = "green"
     YELLOW = "yellow"
@@ -71,6 +83,12 @@ class Board(TimeStampedModel, VersionedModel, SoftDeleteModel):
         max_length=16, choices=BoardVisibility, default=BoardVisibility.WORKSPACE
     )
     is_template = models.BooleanField(default=False)
+    comment_permission = models.CharField(
+        max_length=16, choices=CommentPermission, default=CommentPermission.MEMBERS
+    )
+    invite_permission = models.CharField(
+        max_length=16, choices=InvitePermission, default=InvitePermission.ADMINS
+    )
     closed_at = models.DateTimeField(null=True, blank=True)
     collection = models.ForeignKey(
         BoardCollection,

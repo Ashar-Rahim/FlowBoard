@@ -76,6 +76,14 @@ SERVER_EVENTS: frozenset[str] = frozenset(
         "customfield.updated",
         "customfield.deleted",
         "customfield.value_set",
+        # time tracking (payload: the card, with tracked_minutes, and the entry)
+        "time_entry.created",
+        "time_entry.updated",
+        "time_entry.deleted",
+        # rules, buttons, scheduled commands and the incoming webhook changed
+        "automation.changed",
+        # a public share link was created or revoked (count only, never the token)
+        "board.share_links_changed",
         # the activity feed: one per Activity row, right after the event that caused it
         "activity.created",
     }

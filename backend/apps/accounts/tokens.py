@@ -14,6 +14,7 @@ from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from common.authentication import TOKEN_VERSION_CLAIM, token_current
 from common.exceptions import ServiceError
 
 from .models import User
@@ -30,6 +31,7 @@ class TokenPair:
 
 def issue_pair(user: User) -> TokenPair:
     refresh = RefreshToken.for_user(user)
+    refresh[TOKEN_VERSION_CLAIM] = user.token_version  # copied into the access token
     return TokenPair(access=str(refresh.access_token), refresh=str(refresh))
 
 
@@ -48,7 +50,7 @@ def rotate_refresh(raw: str | None) -> tuple[User, TokenPair]:
     user = (
         get_user_model().objects.filter(pk=old[jwt_settings.USER_ID_CLAIM], is_active=True).first()
     )
-    if user is None:
+    if user is None or not token_current(user, old):
         raise invalid
     with contextlib.suppress(TokenError):  # outstanding row missing: nothing to revoke
         old.blacklist()
@@ -70,6 +72,20 @@ def revoke_all_refresh_tokens(user: User) -> int:
         BlacklistedToken.objects.get_or_create(token=token)
         count += 1
     return count
+
+
+def sign_out_everywhere(user: User) -> None:
+    """Revoke refresh tokens, invalidate access tokens already issued, close sockets."""
+    from django.db import transaction
+    from django.db.models import F
+
+    from apps.realtime.broadcast import close_user_sockets
+
+    revoke_all_refresh_tokens(user)
+    type(user).objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)
+    user.refresh_from_db(fields=["token_version"])
+    user_id = user.pk
+    transaction.on_commit(lambda: close_user_sockets(user_id))
 
 
 # ------------------------------------------------------------------- signed tokens

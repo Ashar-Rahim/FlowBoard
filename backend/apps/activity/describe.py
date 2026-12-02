@@ -62,6 +62,17 @@ def _article(role: str) -> str:
     return f"an {role}" if role[:1] in "aeiou" else f"a {role}"
 
 
+def _duration(minutes: Any) -> str:
+    """90 -> "1h 30m" (0 or missing -> "0m")."""
+    try:
+        hours, mins = divmod(int(minutes or 0), 60)
+    except (TypeError, ValueError):
+        return "time"
+    if hours and mins:
+        return f"{hours}h {mins}m"
+    return f"{hours}h" if hours else f"{mins}m"
+
+
 def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
@@ -242,6 +253,21 @@ VERBS: dict[str, Template] = {
     "dependency.deleted": lambda c: (
         f"removed the dependency of {c.card} on {c.get('blocking', 'another card')}"
     ),
+    # sharing
+    "board.share_link_created": lambda c: "created a public share link"
+    + (f" ({c.get('name')})" if c.get("name") else ""),
+    "board.share_link_revoked": lambda c: "revoked a public share link"
+    + (f" ({c.get('name')})" if c.get("name") else ""),
+    # automation
+    "automation.created": lambda c: f"added the {c.get('kind', 'automation')} {c.get('name')}",
+    "automation.updated": lambda c: f"updated the {c.get('kind', 'automation')} {c.get('name')}",
+    "automation.deleted": lambda c: f"deleted the {c.get('kind', 'automation')} {c.get('name')}",
+    # time tracking
+    "time_entry.started": lambda c: f"started a timer on {c.card}",
+    "time_entry.stopped": lambda c: f"logged {_duration(c.d.get('minutes'))} on {c.card}",
+    "time_entry.created": lambda c: f"logged {_duration(c.d.get('minutes'))} on {c.card}",
+    "time_entry.updated": lambda c: f"edited a time entry on {c.card}",
+    "time_entry.deleted": lambda c: f"deleted a time entry on {c.card}",
 }
 
 USER_KEYS = ("user_id",)  # data keys that hold user ids, resolved to names at read time

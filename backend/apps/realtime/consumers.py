@@ -23,7 +23,7 @@ from common.permissions import can_edit_board, can_view_board
 
 from . import store
 from .auth import authenticate
-from .broadcast import board_group, to_json, user_group
+from .broadcast import board_group, session_group, to_json, user_group
 from .events import ACCESS_EVENTS, CARD_KEYS, EPHEMERAL_EVENTS, LIST_KEYS, InvalidMessage
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,8 @@ class BaseConsumer(AsyncWebsocketConsumer):
         self.token_exp = self.scope["token_exp"]
         self.bucket = TokenBucket(*settings.REALTIME_MESSAGE_RATE)
         self.spawn(self._expire_token())
+        await self.channel_layer.group_add(session_group(self.user_id), self.channel_name)
+        self.in_session_group = True
         await self.open()
 
     async def open(self) -> None:
@@ -86,6 +88,9 @@ class BaseConsumer(AsyncWebsocketConsumer):
         self.ready = False
         for task in self._tasks or []:
             task.cancel()
+        if getattr(self, "in_session_group", False):
+            self.in_session_group = False
+            await self.channel_layer.group_discard(session_group(self.user_id), self.channel_name)
         try:
             await self.cleanup()
         except Exception:
@@ -94,6 +99,10 @@ class BaseConsumer(AsyncWebsocketConsumer):
     async def shut(self, code: int) -> None:
         self.ready = False
         await self.close(code=code)
+
+    async def session_revoked(self, message: dict[str, Any]) -> None:
+        """The user was signed out everywhere or deactivated: drop this socket."""
+        await self.shut(CLOSE_UNAUTHENTICATED)
 
     def spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         assert self._tasks is not None

@@ -20,6 +20,7 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import User
+from common.authentication import token_current
 
 PROTOCOL = "bearer"
 
@@ -47,7 +48,7 @@ def authenticate(token: str | None) -> tuple[Any, int | None]:
     user = User.objects.filter(
         **{api_settings.USER_ID_FIELD: access.get(api_settings.USER_ID_CLAIM)}, is_active=True
     ).first()
-    if user is None:
+    if user is None or not token_current(user, access):
         return AnonymousUser(), None
     return user, int(access["exp"])
 

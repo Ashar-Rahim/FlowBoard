@@ -83,6 +83,9 @@ def emit(
     check_event(event)
     meta = {"actor_id": getattr(actor, "pk", None), "client_request_id": client_request_id()}
     transaction.on_commit(partial(broadcast, board_id, event, payload, **meta))
+    from apps.automation.events import publish
+
+    publish(board_id, event, verb=verb, card_id=card_id, payload=payload, data=data, actor=actor)
     if verb:
         from apps.activity.serializers import activity_payload
 

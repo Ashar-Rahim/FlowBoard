@@ -24,3 +24,6 @@ REALTIME_REDIS_URL = env(  # noqa: F405
     "REALTIME_TEST_REDIS_URL", default=REDIS_URL.rsplit("/", 1)[0] + "/15"  # noqa: F405
 )
 REALTIME_STRICT_EVENTS = True
+
+# The write limit is tested explicitly; don't let the suite trip it.
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["writes"] = "100000/min"  # noqa: F405

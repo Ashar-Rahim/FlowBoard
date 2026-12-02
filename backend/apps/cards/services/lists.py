@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.boards.models import Board
+from apps.reports.services import completion_for, record_transitions, sync_done_list
 from common.exceptions import ServiceError
 from common.ordering import place
 from common.permissions import require_board
@@ -19,6 +20,7 @@ from utils import positions
 from ..models import Card, CardLabel, CardMember, Checklist, ChecklistItem, CustomFieldValue, List
 from ..selectors import live_lists
 from ._common import list_payload, rebalanced_extra, retarget_cards
+from .formulas import recompute as recompute_formulas
 
 
 def _siblings(board_id: Any, exclude: Any = None):
@@ -48,6 +50,7 @@ def create_list(
     title: str,
     color: str = "",
     wip_limit: int | None = None,
+    is_done: bool = False,
     after_id: Any = None,
     before_id: Any = None,
 ) -> List:
@@ -56,7 +59,12 @@ def create_list(
     lock(Board.objects, board.pk)  # serialise concurrent inserts into the same board
     position, rebalanced = place(_siblings(board.pk), after_id=after_id, before_id=before_id)
     lst = List.objects.create(
-        board=board, title=title.strip(), color=color, wip_limit=wip_limit, position=position
+        board=board,
+        title=title.strip(),
+        color=color,
+        wip_limit=wip_limit,
+        is_done=is_done,
+        position=position,
     )
     _emit_list(
         lst, "list.created", actor=actor, extra=rebalanced_extra("board", board.pk, rebalanced)
@@ -73,6 +81,8 @@ def update_list(*, actor: User, lst: List, version: int | None = None, **changes
     changed = apply_changes(locked, changes)
     bump(locked)
     locked.save()
+    if "is_done" in changed:
+        sync_done_list(locked)
     data: dict[str, Any] = {"fields": changed}
     if "title" in changed:
         data["old_title"] = old_title
@@ -107,6 +117,7 @@ def move_list(
         card_ids = list(Card.all_objects.filter(list=locked).values_list("pk", flat=True))
         retarget_cards(card_ids, target)
         Card.all_objects.filter(pk__in=card_ids).update(board=target, version=F("version") + 1)
+        recompute_formulas(target.pk, card_ids=card_ids, actor=actor)
         locked.board = target
     bump(locked)
     locked.save()
@@ -174,6 +185,7 @@ def copy_list(*, actor: User, lst: List, title: str | None = None) -> List:
         position=position,
         color=lst.color,
         wip_limit=lst.wip_limit,
+        is_done=lst.is_done,
     )
     fields = [
         "title",
@@ -192,7 +204,11 @@ def copy_list(*, actor: User, lst: List, title: str | None = None) -> List:
     originals = list(Card.objects.filter(list=lst, archived_at__isnull=True))
     cards = {
         c.pk: Card(
-            list=copy, board_id=lst.board_id, created_by=actor, **{f: getattr(c, f) for f in fields}
+            list=copy,
+            board_id=lst.board_id,
+            created_by=actor,
+            completed_at=timezone.now() if copy.is_done else None,
+            **{f: getattr(c, f) for f in fields},
         )
         for c in originals
     }
@@ -262,6 +278,7 @@ def move_all_cards(*, actor: User, lst: List, target_list_id: Any) -> List:
         .first()
     )
     keys = positions.n_between(last, None, len(cards))
+    now = timezone.now()
     for card, key in zip(cards, keys, strict=True):
         card.list, card.board_id, card.position, card.version = (
             target,
@@ -269,9 +286,13 @@ def move_all_cards(*, actor: User, lst: List, target_list_id: Any) -> List:
             key,
             card.version + 1,
         )
+        card.completed_at = completion_for(card, target, now)
     if target.board_id != lst.board_id:
         retarget_cards([c.pk for c in cards], target.board)
-    Card.objects.bulk_update(cards, ["list", "board", "position", "version"])
+    Card.objects.bulk_update(cards, ["list", "board", "position", "version", "completed_at"])
+    if target.board_id != lst.board_id:
+        recompute_formulas(target.board_id, card_ids=[c.pk for c in cards], actor=actor)
+    record_transitions(cards, from_list_id=lst.pk, to_list=target, actor=actor)
     ids = [str(c.pk) for c in cards]
     payload = {"from_list_id": str(lst.pk), "to_list_id": str(target.pk), "card_ids": ids}
     data = {

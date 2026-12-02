@@ -17,6 +17,7 @@ class NotificationType(models.TextChoices):
     DUE_SOON = "due_soon", "Due within 24 hours"
     DUE_PASSED = "due_passed", "Due date passed"
     CHECKLIST_ASSIGNED = "checklist_assigned", "Checklist item assigned to you"
+    AUTOMATION = "automation", "Sent by an automation"
 
 
 # (in_app, email, digest) when the user hasn't chosen. Immediate emails only for the
@@ -29,6 +30,7 @@ DEFAULT_PREFERENCES: dict[str, tuple[bool, bool, bool]] = {
     NotificationType.DUE_SOON: (True, True, False),
     NotificationType.DUE_PASSED: (True, False, True),
     NotificationType.CHECKLIST_ASSIGNED: (True, False, True),
+    NotificationType.AUTOMATION: (True, False, True),
 }
 
 

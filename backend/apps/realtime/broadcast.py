@@ -33,6 +33,22 @@ def user_group(user_id: UUID | str) -> str:
     return f"user_{user_id}"
 
 
+def session_group(user_id: UUID | str) -> str:
+    """Every socket of the user (board and ws/me), for closing them all at once."""
+    return f"session_{user_id}"
+
+
+def close_user_sockets(user_id: UUID | str) -> None:
+    """Close all of a user's sockets with 4401 (signed out everywhere / deactivated)."""
+    layer = get_channel_layer()
+    if layer is None:
+        return
+    try:
+        async_to_sync(layer.group_send)(session_group(user_id), {"type": "session.revoked"})
+    except Exception:
+        logger.exception("Could not close the sockets of user %s", user_id)
+
+
 def to_json(data: dict[str, Any]) -> str:
     return json.dumps(data, cls=DjangoJSONEncoder, separators=(",", ":"), ensure_ascii=False)
 

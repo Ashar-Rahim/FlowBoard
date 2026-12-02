@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Count, IntegerField, OuterRef, QuerySet, Subquery, Value
+from django.db.models import Count, IntegerField, OuterRef, QuerySet, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, JSONObject
 
 from .models import (
@@ -22,6 +22,7 @@ from .models import (
     Comment,
     CustomFieldValue,
     List,
+    TimeEntry,
 )
 
 
@@ -44,6 +45,17 @@ def with_summary(qs: QuerySet[Card]) -> QuerySet[Card]:
         checklist_items_done=_count(ChecklistItem.objects.filter(is_done=True), "checklist__card"),
         comment_count=_count(Comment.objects.all(), "card"),
         attachment_count=_count(Attachment.objects.all(), "card"),
+        tracked_minutes=Coalesce(
+            Subquery(
+                TimeEntry.objects.filter(card=OuterRef("pk"), minutes__isnull=False)
+                .order_by()
+                .values("card")
+                .annotate(total=Sum("minutes"))
+                .values("total"),
+                output_field=IntegerField(),
+            ),
+            Value(0),
+        ),
         cf_values=ArraySubquery(
             CustomFieldValue.objects.filter(card=OuterRef("pk")).values(
                 json=JSONObject(field_id="field_id", value="value")

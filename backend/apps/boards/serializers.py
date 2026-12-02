@@ -11,6 +11,8 @@ from .models import (
     BoardMember,
     BoardRole,
     BoardVisibility,
+    CommentPermission,
+    InvitePermission,
     Label,
     LabelColor,
     hex_color_validator,
@@ -32,6 +34,8 @@ class BoardSerializer(serializers.ModelSerializer):
             "background_color",
             "background_image_url",
             "visibility",
+            "comment_permission",
+            "invite_permission",
             "is_template",
             "closed_at",
             "collection_id",
@@ -77,6 +81,8 @@ class BoardUpdateSerializer(serializers.Serializer):
     )
     collection_id = serializers.UUIDField(required=False, allow_null=True)
     is_template = serializers.BooleanField(required=False)
+    comment_permission = serializers.ChoiceField(choices=CommentPermission.choices, required=False)
+    invite_permission = serializers.ChoiceField(choices=InvitePermission.choices, required=False)
     version = serializers.IntegerField(required=False, min_value=1)
 
 

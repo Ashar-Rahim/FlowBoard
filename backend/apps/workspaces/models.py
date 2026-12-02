@@ -104,3 +104,74 @@ class Invitation(TimeStampedModel):
     @property
     def is_pending(self) -> bool:
         return self.accepted_at is None and not self.is_expired
+
+
+# ------------------------------------------------------------------ administration
+
+
+class PublicBoardPolicy(models.TextChoices):
+    ADMINS = "admins", "Workspace admins"
+    MEMBERS = "members", "Workspace members"
+    NOBODY = "nobody", "Nobody"
+
+
+class Integration(models.TextChoices):
+    OUTGOING_WEBHOOKS = "outgoing_webhooks", "Automations may call webhooks"
+    INCOMING_WEBHOOKS = "incoming_webhooks", "Boards may receive cards by webhook"
+    AI = "ai", "AI features"
+
+
+def all_integrations() -> list[str]:
+    return list(Integration.values)
+
+
+class WorkspaceSettings(models.Model):
+    """Admin policies for one workspace (a missing row means the defaults)."""
+
+    workspace = models.OneToOneField(
+        Workspace, on_delete=models.CASCADE, primary_key=True, related_name="settings"
+    )
+    # Invitations (and new guests) only for these domains; empty = anyone.
+    allowed_email_domains = models.JSONField(default=list, blank=True)
+    # Who may make boards public or create public share links.
+    public_boards = models.CharField(
+        max_length=16, choices=PublicBoardPolicy, default=PublicBoardPolicy.MEMBERS
+    )
+    attachments_enabled = models.BooleanField(default=True)
+    attachment_max_bytes = models.PositiveBigIntegerField(
+        null=True, blank=True, help_text="Null = the server limit."
+    )
+    # MIME types or families ("image/*"); empty = anything the server accepts.
+    attachment_allowed_types = models.JSONField(default=list, blank=True)
+    integrations = models.JSONField(default=all_integrations, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        return f"Settings of {self.workspace_id}"
+
+
+class WorkspaceDeactivation(TimeStampedModel):
+    """A member an admin deactivated: no access, signed out; can be reactivated."""
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="deactivations")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="deactivations"
+    )
+    role = models.CharField(max_length=16, choices=WorkspaceRole, default=WorkspaceRole.MEMBER)
+    deactivated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    reassigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "user"], name="uniq_ws_deactivation")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} deactivated in {self.workspace_id}"

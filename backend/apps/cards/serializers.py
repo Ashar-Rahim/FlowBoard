@@ -16,6 +16,8 @@ from .models import (
     List,
     Priority,
     SavedSearch,
+    ScanStatus,
+    TimeEntry,
 )
 from .selectors import card_summary
 
@@ -33,6 +35,7 @@ class ListSerializer(serializers.ModelSerializer):
             "color",
             "is_collapsed",
             "wip_limit",
+            "is_done",
             "archived_at",
             "version",
             "created_at",
@@ -49,6 +52,7 @@ class CardSerializer(serializers.ModelSerializer):
     checklist_items_done = serializers.IntegerField(read_only=True)
     comment_count = serializers.IntegerField(read_only=True)
     attachment_count = serializers.IntegerField(read_only=True)
+    tracked_minutes = serializers.IntegerField(read_only=True, help_text="Finished entries only")
     custom_field_values = serializers.SerializerMethodField()
 
     class Meta:
@@ -70,6 +74,7 @@ class CardSerializer(serializers.ModelSerializer):
             "lat",
             "lng",
             "estimate_minutes",
+            "completed_at",
             "archived_at",
             "created_by_id",
             "version",
@@ -79,6 +84,7 @@ class CardSerializer(serializers.ModelSerializer):
             "checklist_items_done",
             "comment_count",
             "attachment_count",
+            "tracked_minutes",
             "custom_field_values",
             "created_at",
             "updated_at",
@@ -117,10 +123,14 @@ class AttachmentSerializer(serializers.ModelSerializer):
             "mime",
             "size",
             "uploaded_by_id",
+            "scan_status",
             "created_at",
         ]
 
     def get_url(self, att: Attachment) -> str:
+        """Signed, short-lived link; withheld until a pending virus scan passes."""
+        if att.scan_status in (ScanStatus.PENDING, ScanStatus.INFECTED, ScanStatus.ERROR):
+            return ""
         return att.url or (att.file.url if att.file else "")
 
 
@@ -217,6 +227,7 @@ class ListCreateSerializer(PlacementSerializer):
     title = serializers.CharField(max_length=200)
     color = serializers.CharField(max_length=16, required=False, allow_blank=True)
     wip_limit = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    is_done = serializers.BooleanField(required=False)
 
 
 class ListUpdateSerializer(serializers.Serializer):
@@ -224,6 +235,7 @@ class ListUpdateSerializer(serializers.Serializer):
     color = serializers.CharField(max_length=16, required=False, allow_blank=True)
     is_collapsed = serializers.BooleanField(required=False)
     wip_limit = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    is_done = serializers.BooleanField(required=False)
     version = serializers.IntegerField(required=False, min_value=1)
 
 
@@ -342,6 +354,26 @@ class AttachmentCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class UploadUrlSerializer(serializers.Serializer):
+    filename = serializers.CharField(max_length=255)
+    content_type = serializers.CharField(max_length=127, required=False, allow_blank=True)
+    size = serializers.IntegerField(min_value=1)
+
+
+class UploadUrlResultSerializer(serializers.Serializer):
+    url = serializers.URLField(help_text="POST a multipart form here: `fields`, then `file`")
+    fields = serializers.DictField(child=serializers.CharField())
+    upload_token = serializers.CharField(help_text="Send to /attachments/complete/ afterwards")
+    key = serializers.CharField()
+    expires_in = serializers.IntegerField()
+    max_bytes = serializers.IntegerField()
+
+
+class UploadCompleteSerializer(serializers.Serializer):
+    upload_token = serializers.CharField()
+    name = serializers.CharField(max_length=255, required=False)
+
+
 class AttachmentUpdateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
 
@@ -361,3 +393,52 @@ class DependencyCreateSerializer(serializers.Serializer):
                 "Send exactly one of `blocking_card_id` or `blocked_card_id`."
             )
         return attrs
+
+
+# ------------------------------------------------------------------ time tracking
+
+
+class TimeEntrySerializer(serializers.ModelSerializer):
+    user = UserSummarySerializer(read_only=True)
+    board_id = serializers.UUIDField(source="card.board_id", read_only=True)
+    is_running = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = TimeEntry
+        fields = [
+            "id",
+            "card_id",
+            "board_id",
+            "user",
+            "started_at",
+            "ended_at",
+            "minutes",
+            "note",
+            "billable",
+            "is_running",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class TimerStartSerializer(serializers.Serializer):
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+class TimeEntryCreateSerializer(serializers.Serializer):
+    """Log time by hand: `started_at` plus `minutes` or `ended_at`."""
+
+    card_id = serializers.UUIDField()
+    started_at = serializers.DateTimeField()
+    minutes = serializers.IntegerField(required=False, min_value=1)
+    ended_at = serializers.DateTimeField(required=False)
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    billable = serializers.BooleanField(required=False, default=True)
+
+
+class TimeEntryUpdateSerializer(serializers.Serializer):
+    started_at = serializers.DateTimeField(required=False)
+    minutes = serializers.IntegerField(required=False, min_value=1)
+    ended_at = serializers.DateTimeField(required=False)
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    billable = serializers.BooleanField(required=False)

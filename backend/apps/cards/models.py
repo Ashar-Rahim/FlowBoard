@@ -71,6 +71,8 @@ class List(TimeStampedModel, VersionedModel, SoftDeleteModel):
     color = models.CharField(max_length=16, blank=True)
     is_collapsed = models.BooleanField(default=False)
     wip_limit = models.PositiveIntegerField(null=True, blank=True)
+    # Cards entering a "done" list count as completed (dashboard, cycle time, throughput).
+    is_done = models.BooleanField(default=False)
     archived_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -115,6 +117,8 @@ class Card(TimeStampedModel, VersionedModel, SoftDeleteModel):
     )
 
     estimate_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # Set when the card enters a done list, cleared when it leaves one.
+    completed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     archived_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="created_cards"
@@ -245,6 +249,14 @@ class Reaction(TimeStampedModel):
         ]
 
 
+class ScanStatus(models.TextChoices):
+    SKIPPED = "skipped", "Not scanned"  # scanning off, or a link
+    PENDING = "pending", "Waiting for the virus scan"
+    CLEAN = "clean", "Clean"
+    INFECTED = "infected", "Infected (file removed)"
+    ERROR = "error", "Scan failed"
+
+
 class Attachment(TimeStampedModel):
     """Either an uploaded file or an external link — exactly one of the two."""
 
@@ -257,6 +269,7 @@ class Attachment(TimeStampedModel):
     uploaded_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="attachments"
     )
+    scan_status = models.CharField(max_length=16, choices=ScanStatus, default=ScanStatus.SKIPPED)
 
     class Meta:
         ordering = ["-created_at"]

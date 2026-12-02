@@ -50,6 +50,9 @@ INSTALLED_APPS = [
     "apps.automation",
     "apps.realtime",
     "apps.reports",
+    "apps.audit",
+    "apps.sharing",
+    "apps.transfer",
 ]
 
 MIDDLEWARE = [
@@ -62,6 +65,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "common.middleware.ClientRequestIdMiddleware",
+    "common.middleware.RequestMetaMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -153,6 +157,16 @@ CELERY_BEAT_SCHEDULE: dict = {
         "task": "apps.notifications.tasks.send_digests",
         "schedule": crontab(minute="*/15"),
     },
+    # Scheduled commands (cron) and due-in / overdue automation triggers.
+    "automation-tick": {
+        "task": "apps.automation.tasks.tick",
+        "schedule": crontab(),
+    },
+    # Late enough that the snapshot is the day's end state (dates are UTC).
+    "reports-list-snapshots": {
+        "task": "apps.reports.tasks.snapshot_list_counts",
+        "schedule": crontab(hour=23, minute=55),
+    },
 }
 
 # ------------------------------------------------------------------ notifications
@@ -179,13 +193,15 @@ AWS_QUERYSTRING_AUTH = True
 AWS_S3_FILE_OVERWRITE = False
 
 STORAGES = {
-    "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+    "default": {"BACKEND": "common.storage.SafeS3Storage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 
 # --------------------------------------------------------------------------- CORS
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=["http://localhost:5173"])
-CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_ALL_ORIGINS = False  # explicit: only the listed frontends
+CORS_URLS_REGEX = r"^/(api|ws)/.*$"
+CORS_ALLOW_CREDENTIALS = True  # the refresh cookie
 CORS_ALLOW_HEADERS = (*default_headers, "x-client-request-id")
 CORS_EXPOSE_HEADERS = ["x-client-request-id"]
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=CORS_ALLOWED_ORIGINS)
@@ -193,7 +209,7 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=CORS_ALLOWED_ORI
 # ---------------------------------------------------------------------------- DRF
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "common.authentication.FlowBoardJWTAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "common.pagination.StandardPagination",
@@ -206,6 +222,8 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "common.exceptions.api_exception_handler",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # Rate limit for every write endpoint (auth/hook/share views set stricter ones).
+    "DEFAULT_THROTTLE_CLASSES": ["common.throttles.WriteRateThrottle"],
     # Number of trusted reverse proxies in front of the app. 0 = use REMOTE_ADDR and
     # ignore X-Forwarded-For entirely (it is client-controlled without a proxy).
     "NUM_PROXIES": env.int("NUM_PROXIES", default=0),
@@ -213,6 +231,9 @@ REST_FRAMEWORK = {
         "login": env("THROTTLE_LOGIN", default="5/min"),
         "password_reset": env("THROTTLE_PASSWORD_RESET", default="5/min"),
         "register": env("THROTTLE_REGISTER", default="20/hour"),
+        "hooks": env("THROTTLE_HOOKS", default="60/min"),
+        "writes": env("THROTTLE_WRITES", default="300/min"),
+        "share": env("THROTTLE_SHARE", default="60/min"),
     },
 }
 
@@ -292,3 +313,23 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
 }
+
+# -------------------------------------------------------------------- automation
+FLOWBOT_EMAIL = env("FLOWBOT_EMAIL", default="flowbot@system.flowboard.invalid")
+AUTOMATION_MAX_DEPTH = 5  # rule → action → rule ... chains stop here
+AUTOMATION_MAX_RUNS_PER_MINUTE = env.int("AUTOMATION_MAX_RUNS_PER_MINUTE", default=60)  # per board
+# Outgoing webhooks may only reach public addresses unless this is on (local testing).
+AUTOMATION_WEBHOOK_ALLOW_PRIVATE = env.bool("AUTOMATION_WEBHOOK_ALLOW_PRIVATE", default=False)
+
+# ------------------------------------------------------------------- upload safety
+# Optional ClamAV (clamd) virus scanning of uploads; off when CLAMAV_HOST is empty.
+CLAMAV_HOST = env("CLAMAV_HOST", default="")
+CLAMAV_PORT = env.int("CLAMAV_PORT", default=3310)
+
+# ----------------------------------------------------------------- cookie hygiene
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_REFERRER_POLICY = "same-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"

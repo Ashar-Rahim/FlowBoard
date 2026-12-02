@@ -19,10 +19,16 @@ from common.viewsets import UUID_RE, WorkspaceScopedViewSet
 
 from . import serializers as s
 from . import services
+from .admin_views import ADMIN_LEVELS, WorkspaceAdminMixin
 from .models import Invitation, Workspace, WorkspaceMembership
 
 
-class WorkspaceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, WorkspaceScopedViewSet):
+class WorkspaceViewSet(
+    WorkspaceAdminMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    WorkspaceScopedViewSet,
+):
     """/workspaces/ — only workspaces you belong to are visible."""
 
     serializer_class = s.WorkspaceSerializer
@@ -38,6 +44,7 @@ class WorkspaceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Workspa
         "collections": "view",
         "collection_detail": "view",
         "templates": "view",
+        **ADMIN_LEVELS,
     }
 
     def get_queryset(self):

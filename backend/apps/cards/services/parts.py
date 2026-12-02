@@ -7,10 +7,9 @@ and broadcasts the fresh card plus the changed part. Purely personal actions
 
 from __future__ import annotations
 
-import mimetypes
 from typing import Any
 
-from django.conf import settings
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
@@ -20,8 +19,9 @@ from apps.boards.models import BoardMember, Label
 from apps.notifications import services as notifications
 from common.exceptions import ServiceError
 from common.ordering import place
-from common.permissions import can_admin_board, require_board
+from common.permissions import can_admin_board, require_board, require_comment
 from common.services import emit, get_or_404, lock
+from common.sniff import HEAD_BYTES
 
 from ..custom_fields import clean_value, display_value
 from ..models import (
@@ -39,7 +39,9 @@ from ..models import (
     Reaction,
 )
 from ..selectors import live_cards
+from . import uploads
 from ._common import emit_card, touch_card
+from .formulas import recompute as recompute_formulas
 
 
 def _locked(actor: User, card: Card, level: str = "edit") -> Card:
@@ -301,7 +303,9 @@ def delete_checklist_item(*, actor: User, item: ChecklistItem) -> None:
 
 @transaction.atomic
 def create_comment(*, actor: User, card: Card, body: str) -> Comment:
-    card = _locked(actor, card)
+    """Who may comment follows the board's `comment_permission`."""
+    require_comment(actor, card.board)
+    card = lock(Card.objects, card.pk)
     comment = Comment.objects.create(card=card, author=actor, body=body)
     touch_card(card)
     emit_card(
@@ -398,27 +402,60 @@ def add_attachment(
     url: str | None = None,
     name: str | None = None,
 ) -> Attachment:
-    """Upload a file (max ATTACHMENT_MAX_BYTES) or attach a link. The first image
-    becomes the card cover if it has none."""
+    """Upload a file or attach a link. Files follow the workspace's attachment policy
+    and are sniffed (the declared type isn't trusted). The first image becomes the
+    card cover if it has none."""
     card = _locked(actor, card)
     if file is not None:
-        if file.size > settings.ATTACHMENT_MAX_BYTES:
-            raise ServiceError(
-                "Invalid input.",
-                code="validation_error",
-                fields={
-                    "file": [f"Max size is {settings.ATTACHMENT_MAX_BYTES // (1024 * 1024)} MB."]
-                },
-            )
-        mime = getattr(file, "content_type", "") or mimetypes.guess_type(file.name)[0] or ""
+        file.seek(0)
+        head = file.read(HEAD_BYTES)
+        file.seek(0)
+        mime = uploads.check_upload(
+            card, name=file.name, declared=getattr(file, "content_type", ""), size=file.size,
+            head=head,
+        )  # fmt: skip
         attachment = Attachment(
-            card=card, name=name or file.name, mime=mime, size=file.size, uploaded_by=actor
-        )
+            card=card, name=name or file.name, mime=mime, size=file.size, uploaded_by=actor,
+            scan_status=uploads.initial_scan_status(),
+        )  # fmt: skip
         attachment.file.save(file.name, file, save=False)
     else:
         attachment = Attachment(card=card, url=url, name=name or url[:255], uploaded_by=actor)
+    return _attachment_added(actor, card, attachment)
+
+
+@transaction.atomic
+def complete_upload(
+    *, actor: User, card: Card, upload_token: str, name: str | None = None
+) -> Attachment:
+    """Turn a direct S3 upload into an attachment (after checking what arrived)."""
+    card = _locked(actor, card)
+    data = uploads.read_upload_token(upload_token, actor=actor, card=card)
+    key = data["k"]
+    if Attachment.objects.filter(file=key).exists():
+        raise ServiceError("This upload was already added.", code="already_added")
+    size, head = uploads.stored_file_facts(key)
+    try:
+        mime = uploads.check_upload(card, name=data["n"], declared="", size=size, head=head)
+    except ServiceError:
+        default_storage.delete(key)
+        raise
+    attachment = Attachment(
+        card=card, name=name or data["n"], mime=mime, size=size, uploaded_by=actor,
+        scan_status=uploads.initial_scan_status(),
+    )  # fmt: skip
+    attachment.file.name = key
+    return _attachment_added(actor, card, attachment)
+
+
+def _attachment_added(actor: User, card: Card, attachment: Attachment) -> Attachment:
     attachment.save()
-    if attachment.mime.startswith("image/") and card.cover_attachment_id is None:
+    uploads.queue_scan(attachment)
+    if (
+        attachment.mime.startswith("image/")
+        and attachment.mime != "image/svg+xml"
+        and card.cover_attachment_id is None
+    ):
         card.cover_attachment = attachment
         card.save(update_fields=["cover_attachment", "updated_at"])
     touch_card(card)
@@ -480,6 +517,7 @@ def set_custom_field_value(*, actor: User, card: Card, field_id: Any, value: Any
         CustomFieldValue.objects.filter(card=card, field=field).delete()
     else:
         CustomFieldValue.objects.update_or_create(card=card, field=field, defaults={"value": value})
+    recompute_formulas(card.board_id, card_ids=[card.pk], inputs=[field.pk], actor=actor)
     touch_card(card)
     emit_card(
         card,

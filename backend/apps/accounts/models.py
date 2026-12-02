@@ -95,6 +95,12 @@ class User(AbstractUser):
     is_email_verified = models.BooleanField(default=False)
     # Base32 TOTP secret; null = 2FA disabled. Encrypt at rest before prod.
     totp_secret = models.CharField(max_length=64, null=True, blank=True)  # noqa: DJ001 - null = off
+    # System accounts (FlowBot) that act for automations; they can't log in.
+    is_bot = models.BooleanField(default=False)
+    # Part of every JWT ("tv"); bumping it signs the user out everywhere at once.
+    token_version = models.PositiveIntegerField(default=0)
+    # Last authenticated API request (updated at most every few minutes).
+    last_active_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS: list[str] = []

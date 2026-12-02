@@ -7,7 +7,7 @@ import zoneinfo
 from datetime import datetime, time, timedelta
 
 import django_filters
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Prefetch, Q, QuerySet
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -40,12 +40,14 @@ from .models import (
     List,
     Priority,
     SavedSearch,
+    TimeEntry,
 )
 from .selectors import card_summary, live_card_lookup, live_cards, live_lists, with_summary
 from .services import cards as card_services
 from .services import lists as list_services
-from .services import parts
+from .services import parts, uploads
 from .services import search as search_services
+from .services import time as time_services
 
 
 def _card(pk) -> dict:
@@ -187,7 +189,9 @@ class CardViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, BoardScopedV
     queryset = Card.objects.none()  # schema introspection only
     filterset_class = CardFilter
     pagination_class = StandardPagination
-    board_levels = {"copy": "view", "watch": "view"}
+    # Comments: the service applies the board's comment_permission.
+    board_levels = {"copy": "view", "watch": "view", "timer_stop": "view", "comments": "view"}
+    closed_board_actions = ("timer_stop",)
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_queryset(self) -> QuerySet[Card]:
@@ -329,6 +333,26 @@ class CardViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, BoardScopedV
             s.AttachmentSerializer(Attachment.objects.filter(card=card), many=True).data
         )
 
+    @extend_schema(request=s.UploadUrlSerializer, responses=s.UploadUrlResultSerializer)
+    @action(detail=True, methods=["post"], url_path="attachments/upload-url")
+    def attachment_upload_url(self, request: Request, pk=None) -> Response:
+        """A signed form to upload one file straight to S3/MinIO (size, type and
+        workspace policy are checked first). Then call attachments/complete/."""
+        result = uploads.presign_upload(
+            actor=request.user, card=self.get_object(), **self.validated(s.UploadUrlSerializer)
+        )
+        return Response(result)
+
+    @extend_schema(request=s.UploadCompleteSerializer, responses={201: s.AttachmentSerializer})
+    @action(detail=True, methods=["post"], url_path="attachments/complete")
+    def attachment_complete(self, request: Request, pk=None) -> Response:
+        """Finish a direct upload: the server sniffs what arrived before adding it."""
+        att = parts.complete_upload(
+            actor=request.user, card=self.get_object(),
+            **self.validated(s.UploadCompleteSerializer),
+        )  # fmt: skip
+        return Response(s.AttachmentSerializer(att).data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=["put"], url_path="custom-field-values")
     def custom_field_values(self, request: Request, pk=None) -> Response:
         card = parts.set_custom_field_value(
@@ -361,6 +385,22 @@ class CardViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, BoardScopedV
         else:
             parts.watch_card(actor=request.user, card=card)
         return Response({"is_watching": request.method != "DELETE"})
+
+    @extend_schema(request=s.TimerStartSerializer, responses=s.TimeEntrySerializer)
+    @action(detail=True, methods=["post"], url_path="timer/start")
+    def timer_start(self, request: Request, pk=None) -> Response:
+        """Start your timer on this card (a timer running elsewhere is stopped first)."""
+        entry = time_services.start_timer(
+            actor=request.user, card=self.get_object(), **self.validated(s.TimerStartSerializer)
+        )
+        return Response(s.TimeEntrySerializer(entry).data)
+
+    @extend_schema(request=None, responses=s.TimeEntrySerializer)
+    @action(detail=True, methods=["post"], url_path="timer/stop")
+    def timer_stop(self, request: Request, pk=None) -> Response:
+        """Stop your timer on this card (409 if it isn't running here)."""
+        entry = time_services.stop_timer(actor=request.user, card=self.get_object())
+        return Response(s.TimeEntrySerializer(entry).data)
 
 
 # ----------------------------------------------------------------- card parts
@@ -497,6 +537,103 @@ class DependencyViewSet(BoardScopedViewSet):
 
     def destroy(self, request: Request, pk=None) -> Response:
         parts.delete_dependency(actor=request.user, dependency=self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ------------------------------------------------------------------ time entries
+
+
+class TimeEntryFilter(django_filters.FilterSet):
+    """?card= &board= &user=<id|me> &running=true &from=&to= (dates, your timezone)"""
+
+    card = django_filters.UUIDFilter(field_name="card_id")
+    board = django_filters.UUIDFilter(field_name="card__board_id")
+    user = django_filters.CharFilter(method="filter_user")
+    running = django_filters.BooleanFilter(method="filter_running")
+    start = django_filters.DateFilter(method="filter_from", label="from")
+    end = django_filters.DateFilter(method="filter_to", label="to")
+
+    class Meta:
+        model = TimeEntry
+        fields: list[str] = []
+
+    def __init__(self, data=None, *args, **kwargs):
+        if data is not None:
+            data = data.copy()
+            for alias, name in (("from", "start"), ("to", "end")):
+                if alias in data and name not in data:
+                    data[name] = data[alias]
+        super().__init__(data, *args, **kwargs)
+
+    def _midnight(self, day) -> datetime:
+        tz = zoneinfo.ZoneInfo(self.request.user.timezone or "UTC")
+        return datetime.combine(day, time.min, tzinfo=tz)
+
+    def filter_user(self, qs, name, value):
+        if value == "me":
+            return qs.filter(user=self.request.user)
+        try:
+            return qs.filter(user_id=uuid.UUID(value))
+        except ValueError:
+            return qs.none()
+
+    def filter_running(self, qs, name, value):
+        running = Q(ended_at__isnull=True, minutes__isnull=True)
+        return qs.filter(running) if value else qs.exclude(running)
+
+    def filter_from(self, qs, name, value):
+        return qs.filter(started_at__gte=self._midnight(value))
+
+    def filter_to(self, qs, name, value):
+        return qs.filter(started_at__lt=self._midnight(value) + timedelta(days=1))
+
+
+@extend_schema_view(
+    list=extend_schema(
+        parameters=[
+            OpenApiParameter("from", OpenApiTypes.DATE),
+            OpenApiParameter("to", OpenApiTypes.DATE, description="Inclusive"),
+        ]
+    )
+)
+class TimeEntryViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, ServiceViewSet):
+    """/time-entries/ — yours anywhere, other people's on boards you can view.
+    Create logs your own time; edit/delete your own (board admins: anyone's)."""
+
+    serializer_class = s.TimeEntrySerializer
+    permission_classes = [IsAuthenticated]
+    queryset = TimeEntry.objects.none()  # schema introspection only
+    filterset_class = TimeEntryFilter
+    pagination_class = StandardPagination
+
+    def get_queryset(self):
+        user = self.request.user
+        return (
+            TimeEntry.objects.filter(**live_card_lookup("card"))
+            .filter(Q(user=user) | Q(card__board__in=accessible_boards(user)))
+            .select_related("user", "card__board")
+            .order_by("-started_at", "id")
+        )
+
+    @extend_schema(request=s.TimeEntryCreateSerializer, responses={201: s.TimeEntrySerializer})
+    def create(self, request: Request) -> Response:
+        data = self.validated(s.TimeEntryCreateSerializer)
+        card = get_or_404(live_cards().select_related("board"), "card_id", pk=data.pop("card_id"))
+        require_board(request.user, card.board, "view")
+        entry = time_services.create_time_entry(actor=request.user, card=card, **data)
+        return Response(s.TimeEntrySerializer(entry).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=s.TimeEntryUpdateSerializer, responses=s.TimeEntrySerializer)
+    def partial_update(self, request: Request, pk=None) -> Response:
+        entry = time_services.update_time_entry(
+            actor=request.user,
+            entry=self.get_object(),
+            **self.validated(s.TimeEntryUpdateSerializer),
+        )
+        return Response(s.TimeEntrySerializer(entry).data)
+
+    def destroy(self, request: Request, pk=None) -> Response:
+        time_services.delete_time_entry(actor=request.user, entry=self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

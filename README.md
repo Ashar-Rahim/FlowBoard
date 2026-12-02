@@ -129,6 +129,194 @@ minutes, and each user gets one digest a day at 08:00 in their own timezone. Ema
 HTML with a plain-text version (`apps/notifications/templates/notifications/email/`); in
 dev they appear in `make logs` (worker).
 
+## Views and reports
+
+All read-only. Board endpoints are open to anyone who can view the board; workspace ones
+only cover the open boards you can view. Weeks start on Monday in your timezone.
+
+| Endpoint | Returns |
+|---|---|
+| `GET boards/{id}/calendar/?start=&end=` | cards whose start or due date falls in the range, plus dated checklist items |
+| `GET boards/{id}/timeline/?group_by=list\|member\|label` | dated cards, groups of card ids (`id: null` = no member or label), dependencies |
+| `GET boards/{id}/dashboard/` | open cards per list, member, label, due status and priority; completed per week (12 weeks) |
+| `GET boards/{id}/workload/?weeks=4` | per member: unfinished cards and estimate hours per week of the due date, plus `earlier` and `unscheduled` |
+| `GET boards/{id}/reports/cumulative-flow/?days=30` | cards per list per day (UTC) from nightly snapshots; today is live |
+| `GET boards/{id}/reports/cycle-time/?days=90` | average, p50, p85 and one point per completed card (control chart) |
+| `GET boards/{id}/reports/throughput/?weeks=12` | cards completed per week |
+| `GET workspaces/{id}/cards/` | cross-board table: `board`, `member` (id or `me`), `label` (id or name), `list` (name), `due`, `priority`, `q`, `completed`, `ordering=priority,-due_date`; paginated |
+| `GET workspaces/{id}/cards/export/` | the same table as CSV (up to 10,000 rows) |
+| `GET workspaces/{id}/calendar/?start=&end=` | cards due in the range across boards |
+| `GET me/tasks/?include_done=` | cards and checklist items assigned to you, on every board |
+| `GET me/calendar-feed/`, `POST me/calendar-feed/rotate/` | your secret iCal token and feed URL template |
+| `GET boards/{id}/ical/?token=` | iCal feed (no JWT: the token authenticates, and you must still be able to view the board) |
+
+`start`/`end` take ISO dates (midnight in your timezone) or datetimes; `end` is exclusive.
+
+**Completion.** A list can be marked done (`is_done`, set on lists named "Done" by the
+migration). A card entering a done list gets `completed_at`, and leaving clears it. Every
+change of list is stored as a `CardTransition`. Cycle time runs from a card's first move
+out of the list it started in (or its creation, if it never moved) to `completed_at`.
+`snapshot_list_counts` runs nightly at 23:55 UTC (beat) and stores each list's open-card
+count for cumulative flow. Run `make seed ARGS=--reset` for a demo board with a month of
+history.
+
+## Time tracking and formulas
+
+**Timers:** `POST cards/{id}/timer/start/` starts your timer on a card. You have at most
+one running timer, so starting another stops the first. `POST cards/{id}/timer/stop/`
+stops it (409 if it isn't running on that card). `time-entries/` lists, creates (log time
+by hand with `started_at` plus `minutes` or `ended_at`), edits and deletes entries. You
+see your own entries anywhere and other people's on boards you can view. Only the person
+who logged an entry, or a board admin, can change it. Filters: `card`, `board`,
+`user=me|<id>`, `running`, `from`/`to`. Cards show `tracked_minutes` (finished entries only).
+
+**Timesheet:** `GET reports/timesheet/?user=me|<id>|all&from=&to=&board=&workspace=&billable=`
+returns totals per day, user, board and card, plus the entries. Dates are inclusive and in
+your timezone, and the default is the current week. `reports/timesheet/export/` returns
+the same as CSV.
+
+**Custom field values** are checked against the field type: numbers, currency (with an
+ISO 4217 `code`), ratings from 0 to max, dates, checkboxes, dropdown choices, http(s) URLs,
+emails and text up to 5,000 characters. Formula fields can't be set by hand.
+
+**Formulas:** create a field with `type: "formula"` and
+`options: {"expression": "{Hours} * {Rate}", "decimals": 2}`. Expressions support `+ - * /`,
+parentheses, numbers, `{Field name}` (a number, currency or rating field on the same board;
+names are case-insensitive) and `{estimate_hours}` / `{tracked_hours}`. They're parsed by
+a small grammar (`apps/cards/formulas.py`), never `eval`, and checked when saved. Fields
+are referenced by id, so renaming one rewrites the expression text and the formula keeps
+working; a field that a formula uses can't be deleted. If an input is empty, or a division
+by zero happens, the result is empty. Results are stored like any other value. They're
+recomputed whenever an input changes (a value, the estimate, time entries, the formula
+itself, or a card arriving from another board), and the new values are broadcast as
+`customfield.updated` `{custom_field, values: [{card_id, value}]}`.
+
+**List footers:** `GET boards/{id}/list-sums/` returns the sum and count of each number,
+currency and formula field per open list, plus board totals.
+
+## Automation (Butler-style rules, buttons, schedules)
+
+Everything runs as **FlowBot** (a system user, `is_bot`, no password) through the normal
+services, so automated changes broadcast live and show in the activity feed like anyone's.
+
+| Endpoint | What |
+|---|---|
+| `GET/POST /boards/{id}/rules/`, `PATCH/DELETE …/rules/{rule_id}/` | Rules (viewers read, members change) |
+| `GET/POST /boards/{id}/buttons/`, `POST /buttons/{id}/run/` `{card_id?}` | Card / board buttons |
+| `GET/POST /boards/{id}/scheduled-commands/` | Cron commands (`"0 9 * * mon"`, `timezone`) |
+| `GET /boards/{id}/rule-runs/?rule=&status=` | Run log: success / failed / skipped, duration, error |
+| `POST /rules/validate/` `{board_id, trigger?, conditions?, actions?}` | Dry run: cleaned spec + cards it matches now |
+| `GET/PATCH /boards/{id}/incoming-hook/` | Board admins: target list, enable, `rotate` the secret |
+| `POST /hooks/{secret}/` `{title, description?, due_date?, priority?}` | No auth: creates a card (fires `card.created` rules) |
+
+A rule is `{"trigger": {...}, "conditions": [...], "actions": [...]}`; each part is
+`{"type": ..., params}`.
+
+* **Triggers:** `card.created {list_id?}`, `card.moved_to_list {list_id}`,
+  `card.label_added|label_removed {label_id?}`, `card.member_added {user_id?}`,
+  `checklist.completed`, `card.due_set`, `card.due_in {amount, unit: hours|days}`,
+  `card.overdue`, `customfield.changed {field_id, value?}`,
+  `comment.contains {text, case_sensitive?}`.
+* **Conditions** (all must hold; add `"not": true` to negate): `in_list`, `has_label`,
+  `has_member`, `priority_is`, `customfield_equals`.
+* **Actions:** `move_card {list_id, position?}`, `copy_card {list_id, title?}`,
+  `add_label`/`remove_label`, `add_member`/`remove_member`,
+  `set_due {date | offset:{amount, unit}}`, `clear_due`, `mark_due_complete`,
+  `add_checklist {title, items[]}`, `post_comment {text}`, `archive_card`,
+  `set_customfield {field_id, value}`, `create_card {list_id, title, description?}`,
+  `send_notification {text, to: card_members|watchers|board_admins|[user ids]}`,
+  `call_webhook {url, include_card?}`. Move, copy and create may target another board in the
+  same workspace if the author can edit it.
+* **Text variables:** `{cardname}`, `{username}` (who triggered it), `{date}`, `{duedate}`,
+  `{listname}`.
+
+How it runs: `emit()` derives automation events from service events, and when the board
+has an enabled rule for that trigger type (a cached check) it queues `process_event` after
+commit. Each run is one transaction, so a failing action rolls the whole run back and the
+error goes into the `RuleRun`. Celery beat calls `automation.tick` every minute for cron
+commands and due-in / overdue rules; these fire once per card and due date (`dedupe_key`).
+
+**Guards:**
+* Chains of rule → action → rule stop at depth 5.
+* A board runs at most 60 times a minute (`AUTOMATION_MAX_RUNS_PER_MINUTE`).
+* Both guards record a `skipped` run.
+* Outgoing webhooks:
+  * may only reach public IPs;
+  * don't follow redirects;
+  * time out after 5 s;
+  * retry on 5xx.
+* `AUTOMATION_WEBHOOK_ALLOW_PRIVATE=true` lifts the public-IP rule, for local testing only.
+
+## Administration, guests and security
+
+All under `/workspaces/{id}/`. Every endpoint needs workspace admin.
+
+| Endpoint | What |
+|---|---|
+| `GET/PATCH settings/` | `allowed_email_domains`, `public_boards` (admins / members / nobody), `attachments_enabled`, `attachment_max_bytes`, `attachment_allowed_types` (`image/*` …), `integrations` (`outgoing_webhooks`, `incoming_webhooks`, `ai`) |
+| `GET admin/members/?role=guest&status=active\|deactivated` | Members with `last_active_at`, `last_login`, and their boards (guests can be on several) |
+| `PATCH members/{user_id}/` `{role}` | Change role (audited) |
+| `POST members/{user_id}/deactivate/` `{reassign_to?}` | Remove from workspace and boards, hand cards over, sign out everywhere |
+| `POST members/{user_id}/reactivate/` | Restore the role (board seats must be re-shared) |
+| `GET admin/public-boards/` | Public boards and boards with live share links |
+| `GET audit-log/?action=&actor=&target_type=&since=&until=` | Security events (paginated) |
+| `GET insights/?weeks=12` | Weekly active users, boards created, cards completed, plus totals |
+
+**Board permissions.** Board admins can change two settings with `PATCH /boards/{id}/`:
+* `comment_permission`: `disabled`, `members` (the default), `observers` or `workspace`.
+* `invite_permission`: `admins` (the default) or `members`. Members can add people but
+  can't make them admins.
+
+**Share links.** These are read-only public links.
+* Manage them at `GET/POST /boards/{id}/share-links/` `{name?, password?, expires_at?}`
+  and `DELETE …/{link_id}/`.
+* `GET /share/{token}/` returns the board, its open lists and cards, and its labels. It
+  needs no login. If the link has a password, send it in the `X-Share-Password` header.
+* The response leaves out members, emails, comments and attachments.
+* Requests are throttled per IP, and every link is audited.
+
+**Signing out.**
+* Every JWT carries the user's `token_version` (claim `tv`).
+* Deactivation and password resets bump the version. They also blacklist all refresh
+  tokens and close every socket the user has open, with code 4401.
+* REST requests and socket connections with an old token are rejected.
+* Deactivation is per workspace. The person can sign in again but can't reach that
+  workspace until an admin reactivates them or invites them again.
+
+**Audit log.** It records:
+* sign-ins and failed sign-ins;
+* password changes;
+* role changes and member removals;
+* deactivations and reactivations;
+* invitations;
+* settings changes;
+* visibility and permission changes;
+* board and workspace deletions;
+* share links;
+* CSV exports.
+
+Each entry stores the IP address (trusting `X-Forwarded-For` only as far as
+`NUM_PROXIES`) and the user agent.
+
+**Uploads.**
+* The workspace policy is checked first.
+* The server sniffs the first 4 KB itself and doesn't trust the browser's type.
+* It refuses executables, scripts and HTML.
+* SVG and XML files are always served as downloads.
+* Large files go straight to S3/MinIO in two steps:
+  1. `POST /cards/{id}/attachments/upload-url/` `{filename, content_type, size}` returns a
+     signed POST form, limited to that key, type and size.
+  2. `POST …/attachments/complete/` `{upload_token}`. The server inspects what arrived
+     and deletes it if it's refused.
+* ClamAV scanning is optional: set `CLAMAV_HOST`. A file stays `pending`, with no
+  download URL, until clamd says it's clean. Infected files are deleted.
+
+**Limits and CORS.**
+* Every write endpoint is rate-limited per user (`THROTTLE_WRITES`, 300/min by default).
+  Login, hooks and share links have stricter limits per IP.
+* CORS allows only `CORS_ALLOWED_ORIGINS`, and only on `/api` and `/ws`.
+* Cookies are httpOnly and SameSite=Lax; they're also `Secure` in production.
+
 ## Real-time (WebSockets)
 
 | Socket | Purpose |

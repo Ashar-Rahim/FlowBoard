@@ -87,7 +87,7 @@ def display_value(field: CustomFieldDef, value: Any) -> str:
         return "checked" if value else "unchecked"
     if t == T.RATING:
         return f"{value}/{field.options.get('max', 5)}"
-    if t == T.CURRENCY and field.options.get("currency"):
-        return f"{value} {field.options['currency']}"
+    if t == T.CURRENCY and field.options.get("code"):
+        return f"{value} {field.options['code']}"
     text = str(value)
     return text if len(text) <= 80 else text[:79] + "…"
