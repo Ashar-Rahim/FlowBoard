@@ -131,7 +131,7 @@ def test_mutation_writes_activity_and_broadcasts_after_commit(
         for cb in callbacks:
             cb()
     assert [c.args[1] for c in broadcast.call_args_list] == ["card.moved", "activity.created"]
-    board_id, event, payload = broadcast.call_args_list[0].args
+    board_id, _, payload = broadcast.call_args_list[0].args
     assert board_id == board.id
     assert str(payload["card"]["list_id"]) == str(done.id) and payload["card"]["version"] == 2
     activity = Activity.objects.get(verb="card.moved")

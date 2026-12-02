@@ -95,6 +95,40 @@ they belong to; public boards are readable by anyone signed in. Boards you can't
 boards you can see but not change → `403`; closed boards are read-only (`board_closed`).
 `DELETE` on a list/card is a soft delete; permanent deletion only from the archive.
 
+## Activity and notifications
+
+**Activity feed:** `GET boards/{id}/activity/` and `GET cards/{id}/activity/` return entries
+newest first, using cursor pagination (`?cursor=`, `?page_size=` up to 200). Each entry is
+`{verb, message, actor, card_id, data, created_at}`, where `message` reads like
+"Ali moved Login page from To Do to Doing". Card, list and board names are saved when the
+entry is written, so old entries still read right after renames and deletions. Every
+verb's sentence is in `apps/activity/describe.py`; in dev and tests, a verb without a
+sentence raises an error. Each entry is also sent over the board socket as `activity.created`.
+
+**Notifications** (yours only):
+
+| Endpoint | Notes |
+|---|---|
+| `GET notifications/` | cursor pagination; `?unread=true`, `?board=` |
+| `GET notifications/unread-count/` | `{unread_count}` |
+| `POST notifications/{id}/read/`, `POST notifications/read-all/` | `read-all` also takes `?board=` |
+| `GET/PATCH notification-preferences/` | PATCH `{"comment": {"email": true}, ...}` |
+
+Types: `mentioned` (`@username` or `@email` in a comment or description; only people who
+can see the board are notified), `assigned` (added to a card), `added_to_board`,
+`comment` (on a card you watch or are a member of), `due_soon` (within 24 h), `due_passed`,
+`checklist_assigned`. Each type has three switches: `in_app`, `email` (sent right away) and
+`digest`. By default, mentions and due-soon reminders are emailed right away, and the other
+types go in the daily digest. A new notification arrives on `ws/me/` as `notification.created`
+`{notification, unread_count}`; reading one sends `notification.read` `{ids, unread_count}`
+to your other tabs. Usernames are generated from the user's name and can be changed with
+`PATCH auth/me/ {"username"}`.
+
+**Celery beat:** `send_due_reminders` runs every 5 minutes. `send_digests` runs every 15
+minutes, and each user gets one digest a day at 08:00 in their own timezone. Emails are
+HTML with a plain-text version (`apps/notifications/templates/notifications/email/`); in
+dev they appear in `make logs` (worker).
+
 ## Real-time (WebSockets)
 
 | Socket | Purpose |

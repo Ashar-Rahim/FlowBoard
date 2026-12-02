@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.boards.models import BoardMember
+from apps.notifications import services as notifications
 from common.exceptions import ServiceError
 from common.ordering import place
 from common.permissions import require_board
@@ -96,6 +97,8 @@ def create_card(
         extra=rebalanced_extra("list", lst.pk, rebalanced),
         data={"list_id": str(lst.pk), "list": lst.title},
     )
+    if card.description:
+        notifications.on_description(actor=actor, card=card, old="", new=card.description)
     return card
 
 
@@ -111,7 +114,7 @@ def update_card(*, actor: User, card: Card, version: int | None = None, **change
             pk=changes["cover_attachment_id"],
             card=locked,
         )
-    old_title = locked.title
+    old_title, old_description = locked.title, locked.description
     changed = apply_changes(locked, changes)
     _validate_dates(locked)
     data: dict[str, Any] = {"fields": changed}
@@ -126,6 +129,10 @@ def update_card(*, actor: User, card: Card, version: int | None = None, **change
     bump(locked)
     locked.save()
     emit_card(locked, "card.updated", actor=actor, verb=verb, data=data)
+    if "description" in changed:
+        notifications.on_description(
+            actor=actor, card=locked, old=old_description, new=locked.description
+        )
     return locked
 
 

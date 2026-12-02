@@ -1,0 +1,13 @@
+{% autoescape off %}Hi {{ user.full_name|default:user.email }},
+
+{{ item.message }}
+{% if item.excerpt %}
+> {{ item.excerpt }}
+{% endif %}{% if item.board %}
+Board: {{ item.board }}{% endif %}
+
+Open it: {{ item.url }}
+
+--
+Change what {{ brand.name }} emails you: {{ preferences_url }}
+{% endautoescape %}

@@ -1,0 +1,11 @@
+{% autoescape off %}Good morning {{ user.full_name|default:user.email }},
+
+Here {{ count|pluralize:"is,are" }} {{ count }} update{{ count|pluralize }} you haven't seen yet.
+{% for board, items in boards.items %}
+{{ board }}
+{% for item in items %}- {{ item.message }}
+  {{ item.url }}
+{% endfor %}{% endfor %}
+--
+Change what {{ brand.name }} emails you: {{ preferences_url }}
+{% endautoescape %}

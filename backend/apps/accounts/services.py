@@ -30,7 +30,7 @@ from social_django.utils import load_backend, load_strategy
 from common.exceptions import ServiceError
 
 from . import emails, tokens, totp
-from .models import User, validate_timezone
+from .models import User, validate_timezone, validate_username
 
 logger = logging.getLogger(__name__)
 
@@ -181,8 +181,8 @@ def reset_password(*, uid: str, token: str, new_password: str) -> User:
 
 @transaction.atomic
 def update_profile(user: User, **changes: Any) -> User:
-    """Update editable profile fields (full_name, timezone)."""
-    allowed = {"full_name", "timezone"}
+    """Update editable profile fields (full_name, timezone, username)."""
+    allowed = {"full_name", "timezone", "username"}
     unknown = set(changes) - allowed
     if unknown:
         raise ServiceError(f"Cannot update: {', '.join(sorted(unknown))}.")
@@ -193,6 +193,21 @@ def update_profile(user: User, **changes: Any) -> User:
             raise ServiceError(
                 "Invalid input.", code="validation_error", fields={"timezone": exc.messages}
             ) from exc
+    if "username" in changes:
+        changes["username"] = changes["username"].strip().lstrip("@").lower()
+        taken = User.objects.filter(username=changes["username"]).exclude(pk=user.pk).exists()
+        try:
+            validate_username(changes["username"])
+        except DjangoValidationError as exc:
+            raise ServiceError(
+                "Invalid input.", code="validation_error", fields={"username": exc.messages}
+            ) from exc
+        if taken:
+            raise ServiceError(
+                "Invalid input.",
+                code="validation_error",
+                fields={"username": ["This username is taken."]},
+            )
     for field, value in changes.items():
         setattr(user, field, value.strip() if isinstance(value, str) else value)
     if changes:

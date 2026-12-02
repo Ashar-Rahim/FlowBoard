@@ -166,7 +166,11 @@ class MeView(APIView):
     def patch(self, request: Request) -> Response:
         data = s.MeSerializer(request.user, data=request.data, partial=True)
         data.is_valid(raise_exception=True)
-        writable = {k: v for k, v in data.validated_data.items() if k in {"full_name", "timezone"}}
+        writable = {
+            k: v
+            for k, v in data.validated_data.items()
+            if k in {"full_name", "timezone", "username"}
+        }
         user = services.update_profile(request.user, **writable)
         return Response(s.MeSerializer(user, context={"request": request}).data)
 

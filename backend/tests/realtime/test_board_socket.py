@@ -172,6 +172,14 @@ async def test_rest_move_is_broadcast_with_seq_actor_and_client_request_id(
     assert event["payload"]["card"]["version"] == 2
     assert event["payload"]["from_list_id"] == str(card.list_id)
     assert set(event) == {"seq", "type", "payload", "actor_id", "client_request_id", "ts"}
+
+    # ...followed by the feed entry, so open activity sidebars update live.
+    activity = await next_event(comm, "activity.created")
+    assert activity["seq"] == event["seq"] + 1
+    assert activity["client_request_id"] == "req-42"
+    assert activity["payload"]["activity"]["message"] == (
+        f"{member.full_name} moved {card.title} from To Do to Done"
+    )
     await comm.disconnect()
 
 
@@ -183,10 +191,10 @@ async def test_events_arrive_in_seq_order_with_snapshot_seq(as_member, member, b
     events = [
         await next_event(comm, t) for t in ("card.updated", "comment.created", "list.created")
     ]
-    assert [e["seq"] for e in events] == [1, 2, 3]
+    assert [e["seq"] for e in events] == [1, 3, 5]  # each followed by its activity.created
     assert events[0]["client_request_id"] is None
     full = await sync_to_async(as_member.get)(f"/api/v1/boards/{board.id}/full/")
-    assert full.json()["seq"] == 3
+    assert full.json()["seq"] == 6
     await comm.disconnect()
 
 
@@ -211,18 +219,21 @@ async def test_replay_after_reconnect(as_member, member, board, card, done):
     await post(as_member, f"/api/v1/cards/{card.id}/move/", {"list_id": str(done.id), "version": 2})
 
     comm, hello = await board_socket(member, board)
-    assert hello["seq"] == since + 2
+    assert hello["seq"] == since + 4
     await comm.send_json_to({"type": "resync", "since_seq": since})
-    replayed = [await comm.receive_json_from() for _ in range(3)]
+    replayed = [await comm.receive_json_from() for _ in range(5)]
     assert [(m["type"], m.get("seq")) for m in replayed] == [
         ("card.updated", since + 1),
-        ("card.moved", since + 2),
-        ("resynced", since + 2),
+        ("activity.created", since + 2),
+        ("card.moved", since + 3),
+        ("activity.created", since + 4),
+        ("resynced", since + 4),
     ]
     assert replayed[0]["payload"]["card"]["title"] == "Offline edit"
+    assert replayed[3]["payload"]["activity"]["verb"] == "card.moved"
 
-    await comm.send_json_to({"type": "resync", "since_seq": since + 2})  # up to date
-    assert await comm.receive_json_from() == {"type": "resynced", "seq": since + 2}
+    await comm.send_json_to({"type": "resync", "since_seq": since + 4})  # up to date
+    assert await comm.receive_json_from() == {"type": "resynced", "seq": since + 4}
     await comm.disconnect()
 
 
@@ -231,16 +242,17 @@ async def test_resync_required_when_events_are_gone(as_member, member, board, ca
     for title in ("a", "b", "c", "d"):
         await patch(as_member, f"/api/v1/cards/{card.id}/", {"title": title})
     comm, _ = await board_socket(member, board)
-    await comm.send_json_to({"type": "resync", "since_seq": 1})  # 2 is no longer kept
-    assert await comm.receive_json_from() == {"type": "resync_required", "seq": 4}
-    await comm.send_json_to({"type": "resync", "since_seq": 2})  # 3 and 4 are
+    # 4 edits = 8 events (each + activity.created); only 7 and 8 are kept.
+    await comm.send_json_to({"type": "resync", "since_seq": 5})  # 6 is gone
+    assert await comm.receive_json_from() == {"type": "resync_required", "seq": 8}
+    await comm.send_json_to({"type": "resync", "since_seq": 6})
     assert [(await comm.receive_json_from())["type"] for _ in range(3)] == [
         "card.updated",
-        "card.updated",
+        "activity.created",
         "resynced",
     ]
     await comm.send_json_to({"type": "resync", "since_seq": 99})  # ahead: counter was reset
-    assert await comm.receive_json_from() == {"type": "resync_required", "seq": 4}
+    assert await comm.receive_json_from() == {"type": "resync_required", "seq": 8}
     await comm.disconnect()
 
 
@@ -249,4 +261,4 @@ async def test_replay_log_is_capped(as_member, board, card, settings):
     for i in range(5):
         await patch(as_member, f"/api/v1/cards/{card.id}/", {"title": f"t{i}"})
     entries = store.client().lrange(store.events_key(board.id), 0, -1)
-    assert [store.seq_of(e) for e in entries] == [3, 4, 5]
+    assert [store.seq_of(e) for e in entries] == [8, 9, 10]  # 5 edits x 2 events

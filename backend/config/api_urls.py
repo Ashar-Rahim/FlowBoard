@@ -5,6 +5,7 @@ from rest_framework.routers import SimpleRouter
 
 from apps.boards.views import BoardViewSet, CustomFieldViewSet, LabelViewSet
 from apps.cards import views as cards
+from apps.notifications.views import NotificationPreferencesView, NotificationViewSet
 from apps.workspaces.views import AcceptInvitationView, WorkspaceViewSet
 from common.viewsets import UUID_RE
 
@@ -21,6 +22,7 @@ router.register("comments", cards.CommentViewSet, basename="comment")
 router.register("attachments", cards.AttachmentViewSet, basename="attachment")
 router.register("dependencies", cards.DependencyViewSet, basename="dependency")
 router.register("saved-searches", cards.SavedSearchViewSet, basename="saved-search")
+router.register("notifications", NotificationViewSet, basename="notification")
 
 ARCHIVED = rf"^archive/(?P<kind>lists|cards)/(?P<pk>{UUID_RE})"
 
@@ -29,6 +31,11 @@ urlpatterns = [
     path("auth/", include("apps.accounts.urls")),
     path("invitations/accept/", AcceptInvitationView.as_view(), name="invitation-accept"),
     path("search/", cards.SearchView.as_view(), name="search"),
+    path(
+        "notification-preferences/",
+        NotificationPreferencesView.as_view(),
+        name="notification-preferences",
+    ),
     path("archive/", cards.ArchiveViewSet.as_view({"get": "list"}), name="archive"),
     re_path(
         rf"{ARCHIVED}/restore/$",

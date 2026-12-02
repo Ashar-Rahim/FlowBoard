@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # backend/
@@ -142,7 +143,22 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 5 * 60
-CELERY_BEAT_SCHEDULE: dict = {}  # periodic tasks are registered by later steps
+CELERY_BEAT_SCHEDULE: dict = {
+    "notification-due-reminders": {
+        "task": "apps.notifications.tasks.send_due_reminders",
+        "schedule": crontab(minute="*/5"),
+    },
+    # Runs every 15 min; each user gets theirs once, in their 08:00 local hour.
+    "notification-daily-digest": {
+        "task": "apps.notifications.tasks.send_digests",
+        "schedule": crontab(minute="*/15"),
+    },
+}
+
+# ------------------------------------------------------------------ notifications
+NOTIFICATION_DIGEST_HOUR = 8  # local time
+NOTIFICATION_DIGEST_LOOKBACK = timedelta(days=2)
+EMAIL_BRAND = {"name": "FlowBoard", "color": "#0079bf", "accent": "#e9f2fa"}
 
 # ------------------------------------------------------------- static & storage
 STATIC_URL = "/static/"

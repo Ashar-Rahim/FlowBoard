@@ -7,6 +7,7 @@ from asgiref.sync import sync_to_async
 
 from apps.cards.factories import CardFactory, ListFactory
 from apps.realtime import store
+from tests.api.conftest import client_for
 
 from .conftest import board_socket, drain, expect_close, next_event, open_socket
 
@@ -290,4 +291,27 @@ async def test_user_socket_hears_about_new_board_membership(as_owner, outsider, 
     assert res.status_code == 201
     event = await next_event(me, "member.added")
     assert event["payload"] == {"board_id": str(board.id), "role": "member"}
+    await me.disconnect()
+
+
+async def test_mention_reaches_the_users_socket_instantly(as_member, member, observer, board, card):
+    me = await open_socket("/ws/me/", observer)
+    await me.receive_json_from()  # hello
+    body = f"@{observer.username} can you check this?"
+    res = await sync_to_async(as_member.post)(
+        f"/api/v1/cards/{card.id}/comments/", {"body": body}, format="json"
+    )
+    assert res.status_code == 201
+    event = await next_event(me, "notification.created")
+    n = event["payload"]["notification"]
+    assert n["type"] == "mentioned"
+    assert n["message"] == f"{member.full_name} mentioned you on {card.title}"
+    assert n["actor"]["id"] == str(member.id)
+    assert n["data"]["excerpt"] == body
+    assert event["payload"]["unread_count"] == 1
+
+    # Reading it elsewhere updates this tab too.
+    await sync_to_async(client_for(observer).post)(f"/api/v1/notifications/{n['id']}/read/")
+    read = await next_event(me, "notification.read")
+    assert read["payload"] == {"ids": [n["id"]], "unread_count": 0}
     await me.disconnect()

@@ -4,19 +4,21 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from .models import User, validate_timezone
+from .models import USERNAME_RE, User, validate_timezone
 
 
 class MeSerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
     has_2fa = serializers.BooleanField(read_only=True)
     timezone = serializers.CharField(max_length=64, validators=[validate_timezone], required=False)
+    username = serializers.CharField(max_length=30, required=False)
 
     class Meta:
         model = User
         fields = [
             "id",
             "email",
+            "username",
             "full_name",
             "avatar_url",
             "timezone",
@@ -28,6 +30,19 @@ class MeSerializer(serializers.ModelSerializer):
 
     def get_avatar_url(self, user: User) -> str | None:
         return user.avatar.url if user.avatar else None
+
+    def validate_username(self, value: str) -> str:
+        value = value.strip().lstrip("@").lower()
+        if not USERNAME_RE.match(value):
+            raise serializers.ValidationError(
+                "3-30 characters: lowercase letters, digits and underscores."
+            )
+        others = User.objects.filter(username=value)
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exists():
+            raise serializers.ValidationError("This username is taken.")
+        return value
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -123,7 +138,7 @@ class UserSummarySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "full_name", "avatar_url"]
+        fields = ["id", "email", "username", "full_name", "avatar_url"]
 
     def get_avatar_url(self, user: User) -> str | None:
         return user.avatar.url if user.avatar else None

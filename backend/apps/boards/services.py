@@ -229,6 +229,9 @@ def add_board_member(
     transaction.on_commit(
         lambda: notify_user(user.pk, "member.added", {"board_id": str(board_id), "role": role})
     )
+    from apps.notifications.services import on_board_member_added
+
+    on_board_member_added(actor=actor, board=board, user_id=user.pk)
     return member
 
 

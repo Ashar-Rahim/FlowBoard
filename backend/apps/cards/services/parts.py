@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.boards.models import BoardMember, Label
+from apps.notifications import services as notifications
 from common.exceptions import ServiceError
 from common.ordering import place
 from common.permissions import can_admin_board, require_board
@@ -72,6 +73,7 @@ def add_card_member(*, actor: User, card: Card, user_id: Any) -> Card:
     if created:
         touch_card(card)
         emit_card(card, "card.member_added", actor=actor, data={"user_id": str(user_id)})
+        notifications.on_card_member_added(actor=actor, card=card, user_id=user_id)
     return card
 
 
@@ -230,6 +232,7 @@ def create_checklist_item(
         extra={"item": _serialize("item", item)},
         data={"text": item.text[:100]},
     )
+    notifications.on_checklist_assigned(actor=actor, card=card, item=item)
     return item
 
 
@@ -256,7 +259,7 @@ def update_checklist_item(
             before_id=before_id,
         )
         item.checklist = target
-    was_done = item.is_done
+    was_done, old_assignee = item.is_done, item.assignee_id
     for field, value in changes.items():
         setattr(item, field, value)
     item.save()
@@ -272,6 +275,8 @@ def update_checklist_item(
         extra={"item": _serialize("item", item)},
         data={"text": item.text[:100]},
     )
+    if item.assignee_id != old_assignee:
+        notifications.on_checklist_assigned(actor=actor, card=card, item=item)
     return item
 
 
@@ -306,6 +311,7 @@ def create_comment(*, actor: User, card: Card, body: str) -> Comment:
         extra={"comment": _serialize("comment", comment)},
         data={"comment_id": str(comment.pk), "excerpt": body[:140]},
     )
+    notifications.on_comment(actor=actor, card=card, comment=comment)
     return comment
 
 
@@ -316,6 +322,7 @@ def update_comment(*, actor: User, comment: Comment, body: str) -> Comment:
         raise ServiceError(
             "You can only edit your own comments.", code="permission_denied", status_code=403
         )
+    old_body = comment.body
     comment.body, comment.edited_at = body, timezone.now()
     comment.save(update_fields=["body", "edited_at", "updated_at"])
     emit(
@@ -327,6 +334,7 @@ def update_comment(*, actor: User, comment: Comment, body: str) -> Comment:
         card_id=comment.card_id,
         data={"card": comment.card.title, "comment_id": str(comment.pk), "excerpt": body[:140]},
     )
+    notifications.on_comment(actor=actor, card=comment.card, comment=comment, old_body=old_body)
     return comment
 
 

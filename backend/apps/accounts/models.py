@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 import zoneinfo
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils.text import slugify
 
 from common.uploads import UploadTo
 
@@ -17,6 +19,33 @@ def validate_timezone(value: str) -> None:
     """Reject anything that is not an IANA timezone name."""
     if value not in zoneinfo.available_timezones():
         raise ValidationError(f"{value!r} is not a valid IANA timezone.")
+
+
+USERNAME_RE = re.compile(r"^[a-z0-9_]{3,30}$")
+
+
+def validate_username(value: str) -> None:
+    if not USERNAME_RE.match(value or ""):
+        raise ValidationError("3-30 characters: lowercase letters, digits and underscores.")
+
+
+def suggest_username(full_name: str, email: str, *, exclude_pk: Any = None) -> str:
+    """A free username based on the name (or the email's local part): "ali_khan", "ali_khan2"…"""
+    base = re.sub(r"[^a-z0-9]+", "_", slugify(full_name or email.split("@")[0])).strip("_")
+    base = (base or "user")[:24]
+    if len(base) < 3:
+        base = f"{base}_user"
+    taken = set(
+        User.objects.filter(username__startswith=base)
+        .exclude(pk=exclude_pk)
+        .values_list("username", flat=True)
+    )
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}{n}" in taken:
+        n += 1
+    return f"{base}{n}"
 
 
 class FlowBoardUserManager(UserManager):
@@ -52,7 +81,10 @@ class User(AbstractUser):
     """FlowBoard user, identified by email."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    username = None  # type: ignore[assignment]
+    # @handle for mentions (login stays by email); generated from the name if blank.
+    username = models.CharField(  # type: ignore[assignment]
+        max_length=30, unique=True, validators=[validate_username]
+    )
     first_name = None  # type: ignore[assignment]
     last_name = None  # type: ignore[assignment]
 
@@ -74,6 +106,12 @@ class User(AbstractUser):
 
     def __str__(self) -> str:
         return self.email
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self.username:
+            self.username = suggest_username(self.full_name, self.email or "", exclude_pk=self.pk)
+        self.username = self.username.lower()
+        super().save(*args, **kwargs)
 
     def get_full_name(self) -> str:
         return self.full_name or self.email

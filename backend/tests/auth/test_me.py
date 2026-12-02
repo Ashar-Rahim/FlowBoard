@@ -28,6 +28,7 @@ def test_get_me(auth_client, user):
     assert body == {
         "id": str(user.id),
         "email": "ada@example.com",
+        "username": "ada_lovelace",  # generated from the name
         "full_name": "Ada Lovelace",
         "avatar_url": None,
         "timezone": "UTC",
@@ -107,3 +108,25 @@ def test_delete_avatar(auth_client, user, django_capture_on_commit_callbacks):
 
 def test_avatar_requires_auth(api_client):
     assert api_client.post(AVATAR, {"avatar": png()}, format="multipart").status_code == 401
+
+
+def test_change_username(auth_client, user):
+    from apps.accounts.factories import UserFactory
+
+    UserFactory(username="taken_name")
+    assert (
+        auth_client.patch(ME, {"username": "@Ada_L"}, format="json").json()["username"] == "ada_l"
+    )
+    for bad in ("ab", "has space", "dash-ed", "taken_name", "TAKEN_NAME"):
+        res = auth_client.patch(ME, {"username": bad}, format="json")
+        assert res.status_code == 400, bad
+        assert "username" in res.json()["error"]["fields"]
+
+
+def test_usernames_are_generated_and_unique(db):
+    from apps.accounts.factories import UserFactory
+
+    a = UserFactory(full_name="Ali Khan", username="")
+    b = UserFactory(full_name="Ali Khan", username="")
+    c = UserFactory(full_name="", email="x@example.com", username="")
+    assert (a.username, b.username, c.username) == ("ali_khan", "ali_khan2", "x_user")

@@ -1,0 +1,10 @@
+{% extends "notifications/email/base.html" %}
+{% block content %}
+<p style="margin:0 0 16px;">Hi {{ user.full_name|default:user.email }},</p>
+<p style="margin:0 0 16px;font-size:17px;font-weight:600;">{{ item.message }}</p>
+{% if item.excerpt %}
+<blockquote style="margin:0 0 20px;padding:12px 16px;background:{{ brand.accent }};border-left:4px solid {{ brand.color }};border-radius:4px;color:#44546f;">{{ item.excerpt|linebreaksbr }}</blockquote>
+{% endif %}
+{% if item.board %}<p style="margin:0 0 20px;color:#626f86;font-size:13px;">On the board <strong>{{ item.board }}</strong></p>{% endif %}
+<a href="{{ item.url }}" style="display:inline-block;background:{{ brand.color }};color:#ffffff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:4px;">Open in {{ brand.name }}</a>
+{% endblock %}

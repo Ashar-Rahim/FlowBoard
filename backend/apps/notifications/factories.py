@@ -11,5 +11,5 @@ class NotificationFactory(factory.django.DjangoModelFactory):
 
     recipient = factory.SubFactory(UserFactory)
     actor = factory.SubFactory(UserFactory)
-    verb = "card.member_added"
+    verb = "assigned"
     data = factory.LazyFunction(dict)
