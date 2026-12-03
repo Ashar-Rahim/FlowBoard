@@ -1,0 +1,31 @@
+/*
+ * Label palette: 10 colours × (subtle bg, strong text, solid swatch).
+ * Text on subtle bg is verified ≥ 4.5:1 in both themes (labels.test.ts).
+ */
+
+:root,
+.light {
+  --label-green-bg: 220 252 231;   --label-green-fg: 22 101 52;    --label-green-solid: 34 197 94;
+  --label-yellow-bg: 254 249 195;  --label-yellow-fg: 133 77 14;   --label-yellow-solid: 234 179 8;
+  --label-orange-bg: 255 237 213;  --label-orange-fg: 154 52 18;   --label-orange-solid: 249 115 22;
+  --label-red-bg: 254 226 226;     --label-red-fg: 153 27 27;      --label-red-solid: 239 68 68;
+  --label-purple-bg: 243 232 255;  --label-purple-fg: 107 33 168;  --label-purple-solid: 168 85 247;
+  --label-blue-bg: 219 234 254;    --label-blue-fg: 30 64 175;     --label-blue-solid: 59 130 246;
+  --label-sky-bg: 224 242 254;     --label-sky-fg: 7 89 133;       --label-sky-solid: 14 165 233;
+  --label-lime-bg: 236 252 203;    --label-lime-fg: 63 98 18;      --label-lime-solid: 132 204 22;
+  --label-pink-bg: 252 231 243;    --label-pink-fg: 157 23 77;     --label-pink-solid: 236 72 153;
+  --label-gray-bg: 243 244 246;    --label-gray-fg: 55 65 81;      --label-gray-solid: 107 114 128;
+}
+
+.dark {
+  --label-green-bg: 20 60 36;      --label-green-fg: 187 247 208;  --label-green-solid: 34 197 94;
+  --label-yellow-bg: 70 52 10;     --label-yellow-fg: 254 240 138; --label-yellow-solid: 234 179 8;
+  --label-orange-bg: 80 38 16;     --label-orange-fg: 254 215 170; --label-orange-solid: 249 115 22;
+  --label-red-bg: 82 26 28;        --label-red-fg: 254 202 202;    --label-red-solid: 239 68 68;
+  --label-purple-bg: 64 30 96;     --label-purple-fg: 233 213 255; --label-purple-solid: 168 85 247;
+  --label-blue-bg: 28 46 100;      --label-blue-fg: 191 219 254;   --label-blue-solid: 59 130 246;
+  --label-sky-bg: 12 56 82;        --label-sky-fg: 186 230 253;    --label-sky-solid: 14 165 233;
+  --label-lime-bg: 42 62 16;       --label-lime-fg: 217 249 157;   --label-lime-solid: 132 204 22;
+  --label-pink-bg: 84 22 52;       --label-pink-fg: 251 207 232;   --label-pink-solid: 236 72 153;
+  --label-gray-bg: 52 52 60;       --label-gray-fg: 228 228 231;   --label-gray-solid: 113 113 122;
+}

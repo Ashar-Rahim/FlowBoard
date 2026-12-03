@@ -14,7 +14,7 @@ build: env  ## Build images
 	$(COMPOSE) build
 
 up: env  ## Start all services in the background
-	$(COMPOSE) up -d --build
+	$(COMPOSE) up --build
 
 down:  ## Stop all services
 	$(COMPOSE) down

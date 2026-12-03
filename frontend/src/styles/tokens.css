@@ -1,0 +1,117 @@
+/*
+ * FlowBoard design tokens.
+ * Colours are space-separated RGB channels so Tailwind can apply opacity
+ * modifiers (bg-brand-600/20). Never use raw colour values in components.
+ *
+ * The brand scale is *semantic*: each step keeps the same job in both themes
+ *   50–100  subtle backgrounds      200–300  subtle borders / selection
+ *   400     focus ring              500–700  solid fills (600 = default)
+ *   800–900 text on subtle brand backgrounds
+ */
+
+:root,
+.light {
+  color-scheme: light;
+
+  --background: 249 250 251;
+  --surface: 255 255 255;
+  --surface-raised: 255 255 255;
+  --surface-sunken: 243 244 246;
+  --subtle: 243 244 246;
+  --subtle-strong: 229 231 235;
+  --overlay: 17 24 39;
+  --overlay-opacity: 0.45;
+
+  --border: 229 231 235;
+  --border-strong: 209 213 219;
+  --input: 209 213 219;
+  --ring: 99 102 241;
+
+  --text-primary: 17 24 39;
+  --text-secondary: 75 85 99;
+  --text-muted: 100 106 118;
+  --text-on-brand: 255 255 255;
+
+  --brand-50: 238 242 255;
+  --brand-100: 224 231 255;
+  --brand-200: 199 210 254;
+  --brand-300: 165 180 252;
+  --brand-400: 129 140 248;
+  --brand-500: 99 102 241;
+  --brand-600: 79 70 229;
+  --brand-700: 67 56 202;
+  --brand-800: 55 48 163;
+  --brand-900: 49 46 129;
+  --brand-text: 79 70 229;
+
+  --success: 22 163 74;
+  --success-text: 21 128 61;
+  --success-subtle: 220 252 231;
+  --warning: 217 119 6;
+  --warning-text: 161 72 8;
+  --warning-subtle: 254 243 199;
+  --danger: 220 38 38;
+  --danger-hover: 185 28 28;
+  --danger-text: 185 28 28;
+  --danger-subtle: 254 226 226;
+  --info: 2 132 199;
+  --info-text: 3 105 161;
+  --info-subtle: 224 242 254;
+
+  --shadow-sm: 0 1px 2px 0 rgb(17 24 39 / 0.05);
+  --shadow-md: 0 4px 8px -2px rgb(17 24 39 / 0.08), 0 2px 4px -2px rgb(17 24 39 / 0.05);
+  --shadow-lg: 0 16px 32px -8px rgb(17 24 39 / 0.16), 0 4px 8px -4px rgb(17 24 39 / 0.06);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: 12 12 14;
+  --surface: 20 20 23;
+  --surface-raised: 27 27 31;
+  --surface-sunken: 16 16 19;
+  --subtle: 36 36 41;
+  --subtle-strong: 46 46 52;
+  --overlay: 0 0 0;
+  --overlay-opacity: 0.6;
+
+  --border: 38 38 44;
+  --border-strong: 56 56 64;
+  --input: 56 56 64;
+  --ring: 129 140 248;
+
+  --text-primary: 237 237 240;
+  --text-secondary: 170 170 181;
+  --text-muted: 142 142 156;
+  --text-on-brand: 255 255 255;
+
+  --brand-50: 30 28 62;
+  --brand-100: 38 36 82;
+  --brand-200: 49 46 120;
+  --brand-300: 67 64 170;
+  --brand-400: 99 102 241;
+  --brand-500: 92 86 235;
+  --brand-600: 79 70 229;
+  --brand-700: 90 90 236;
+  --brand-800: 165 180 252;
+  --brand-900: 199 210 254;
+  --brand-text: 140 150 250;
+
+  --success: 34 197 94;
+  --success-text: 74 222 128;
+  --success-subtle: 18 44 29;
+  --warning: 245 158 11;
+  --warning-text: 251 191 36;
+  --warning-subtle: 48 34 10;
+  --danger: 220 38 38;
+  --danger-hover: 185 28 28;
+  --danger-text: 248 113 113;
+  --danger-subtle: 56 20 22;
+  --info: 14 165 233;
+  --info-text: 56 189 248;
+  --info-subtle: 12 38 56;
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 10px -2px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-lg: 0 20px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
