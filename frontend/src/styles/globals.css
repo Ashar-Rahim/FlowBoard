@@ -30,6 +30,20 @@
   }
 }
 
+/* Saved preferences (Settings → Appearance), applied by usePreferences. */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+/* Compact: everything sized in rem shrinks by an eighth (spacing, type, controls). */
+html[data-density='compact'] {
+  font-size: 87.5%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -40,3 +54,65 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ------------------------------------------------ rich text (Tiptap + Markdown) */
+@layer components {
+  .prose-editor { line-height: 1.55; overflow-wrap: anywhere; }
+  .prose-editor > * + * { margin-top: 0.5em; }
+  .prose-editor h2 { @apply text-lg font-semibold; }
+  .prose-editor h3 { @apply text-base font-semibold; }
+  .prose-editor ul { @apply list-disc pl-6; }
+  .prose-editor ol { @apply list-decimal pl-6; }
+  .prose-editor a { @apply text-brand-text underline underline-offset-2; }
+  .prose-editor blockquote { @apply border-l-4 border-border-strong pl-3 text-secondary; }
+  .prose-editor code { @apply rounded-sm bg-subtle px-1 py-0.5 font-mono text-[0.875em]; }
+  .prose-editor pre { @apply overflow-x-auto rounded-md bg-surface-sunken p-3 font-mono text-sm; }
+  .prose-editor pre code { @apply bg-transparent p-0; }
+  .prose-editor img { @apply max-h-80 rounded-md border border-border; }
+  .prose-editor hr { @apply border-border; }
+  .prose-editor ul[data-type='taskList'] { @apply list-none pl-1; }
+  .prose-editor ul[data-type='taskList'] li { @apply flex items-start gap-2; }
+  .prose-editor ul[data-type='taskList'] li > label { @apply mt-1 shrink-0; }
+  .prose-editor ul[data-type='taskList'] li > div { @apply min-w-0 flex-1; }
+  .prose-editor ul[data-type='taskList'] li[data-checked='true'] > div { @apply text-muted line-through; }
+  .prose-editor .mention { @apply rounded-sm bg-brand-50 px-0.5 font-medium text-brand-text; }
+  .prose-editor p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    @apply pointer-events-none float-left h-0 text-muted;
+  }
+}
+
+/* Leaflet's own stylesheet is imported by the map view; keep its panes under our dialogs. */
+.leaflet-container { z-index: 0; font: inherit; }
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip { background: rgb(var(--surface-raised)); color: rgb(var(--text-primary)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+.leaflet-container a.leaflet-popup-close-button { color: rgb(var(--text-muted)); }
+.marker-cluster-small, .marker-cluster-medium, .marker-cluster-large { background-color: rgb(var(--brand-500) / 0.3); }
+.marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div { background-color: rgb(var(--brand-600)); color: rgb(var(--text-on-brand)); font-weight: 600; }
+
+/* ------------------------------------------------------------ FullCalendar */
+.fc-flow .fc {
+  --fc-border-color: rgb(var(--border));
+  --fc-page-bg-color: rgb(var(--surface));
+  --fc-neutral-bg-color: rgb(var(--surface-sunken));
+  --fc-today-bg-color: rgb(var(--brand-50));
+  --fc-now-indicator-color: rgb(var(--danger));
+  --fc-highlight-color: rgb(var(--brand-200) / 0.4);
+  --fc-button-bg-color: rgb(var(--surface));
+  --fc-button-border-color: rgb(var(--border));
+  --fc-button-text-color: rgb(var(--text-primary));
+  --fc-button-hover-bg-color: rgb(var(--subtle));
+  --fc-button-hover-border-color: rgb(var(--border-strong));
+  --fc-button-active-bg-color: rgb(var(--brand-600));
+  --fc-button-active-border-color: rgb(var(--brand-600));
+  --fc-event-border-color: transparent;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-primary));
+}
+.fc-flow .fc .fc-button { font-size: 0.8125rem; text-transform: none; box-shadow: none !important; padding: 0.25rem 0.625rem; }
+.fc-flow .fc .fc-button-active { color: rgb(var(--text-on-brand)); }
+.fc-flow .fc .fc-toolbar-title { font-size: 1rem; font-weight: 600; }
+.fc-flow .fc .fc-col-header-cell-cushion, .fc-flow .fc .fc-daygrid-day-number { color: rgb(var(--text-secondary)); }
+.fc-flow .fc .fc-event { border-left-width: 3px; border-radius: 4px; cursor: pointer; }
+.fc-flow .fc .fc-item-event { background: transparent; border-color: transparent; }
+.fc-flow .fc .fc-daygrid-more-link { color: rgb(var(--brand-text)); }

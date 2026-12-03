@@ -43,6 +43,8 @@
   --brand-800: 55 48 163;
   --brand-900: 49 46 129;
   --brand-text: 79 70 229;
+  /* Brand ink for fixed-white chips on the board's coloured header (same in both themes; 8.6:1 on white). */
+  --brand-on-white: 55 48 163;
 
   --success: 22 163 74;
   --success-text: 21 128 61;
@@ -96,6 +98,7 @@
   --brand-800: 165 180 252;
   --brand-900: 199 210 254;
   --brand-text: 140 150 250;
+  --brand-on-white: 55 48 163; /* deliberately not flipped: it sits on white */
 
   --success: 34 197 94;
   --success-text: 74 222 128;
@@ -114,4 +117,23 @@
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 10px -2px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
   --shadow-lg: 0 20px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+/* ---------------------------------------------------------------- charts
+ * Categorical series in fixed order (validated for CVD separation in both
+ * modes), plus a reserved status set. Light-mode slots 2–5 sit under 3:1 on
+ * white, so every dashboard tile also offers a table view. */
+:root,
+.light {
+  --viz-1: 37 125 224;  --viz-2: 244 114 48; --viz-3: 0 184 148;  --viz-4: 242 166 0;
+  --viz-5: 238 127 172; --viz-6: 0 138 23;   --viz-7: 106 76 226; --viz-8: 236 70 71;
+  --viz-good: 10 172 35; --viz-warning: 251 179 21; --viz-serious: 241 138 89; --viz-critical: 220 60 61;
+  --viz-neutral: 200 200 204;
+  --viz-grid: 232 232 236;
+}
+.dark {
+  --viz-1: 51 140 237;  --viz-2: 231 102 36; --viz-3: 0 168 136;  --viz-4: 210 142 5;
+  --viz-5: 226 77 139;  --viz-6: 10 172 35;  --viz-7: 152 135 239; --viz-8: 235 98 99;
+  --viz-neutral: 82 82 90;
+  --viz-grid: 44 44 50;
 }

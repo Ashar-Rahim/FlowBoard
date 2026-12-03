@@ -1,14 +1,14 @@
 import { hashString } from './utils';
 
 export const LABEL_COLORS = [
-  'green', 'yellow', 'orange', 'red', 'purple', 'blue', 'sky', 'lime', 'pink', 'gray',
+  'green', 'yellow', 'orange', 'red', 'purple', 'blue', 'sky', 'lime', 'pink', 'black',
 ] as const;
 
 export type LabelColor = (typeof LABEL_COLORS)[number];
 
 export const LABEL_COLOR_NAMES: Record<LabelColor, string> = {
   green: 'Green', yellow: 'Yellow', orange: 'Orange', red: 'Red', purple: 'Purple',
-  blue: 'Blue', sky: 'Sky', lime: 'Lime', pink: 'Pink', gray: 'Gray',
+  blue: 'Blue', sky: 'Sky', lime: 'Lime', pink: 'Pink', black: 'Black',
 };
 
 /**
@@ -25,15 +25,15 @@ export const labelClasses: Record<LabelColor, { subtle: string; solid: string; r
   sky: { subtle: 'bg-label-sky-bg text-label-sky-fg', solid: 'bg-label-sky', ring: 'ring-label-sky' },
   lime: { subtle: 'bg-label-lime-bg text-label-lime-fg', solid: 'bg-label-lime', ring: 'ring-label-lime' },
   pink: { subtle: 'bg-label-pink-bg text-label-pink-fg', solid: 'bg-label-pink', ring: 'ring-label-pink' },
-  gray: { subtle: 'bg-label-gray-bg text-label-gray-fg', solid: 'bg-label-gray', ring: 'ring-label-gray' },
+  black: { subtle: 'bg-label-black-bg text-label-black-fg', solid: 'bg-label-black', ring: 'ring-label-black' },
 };
 
 export function isLabelColor(value: string): value is LabelColor {
   return (LABEL_COLORS as readonly string[]).includes(value);
 }
 
-/** Deterministic colour for things without one (avatar fallbacks). Skips gray. */
+/** Deterministic colour for things without one (avatar fallbacks). Skips black. */
 export function colorForKey(key: string): LabelColor {
-  const palette = LABEL_COLORS.filter((c) => c !== 'gray');
+  const palette = LABEL_COLORS.filter((c) => c !== 'black');
   return palette[hashString(key) % palette.length]!;
 }

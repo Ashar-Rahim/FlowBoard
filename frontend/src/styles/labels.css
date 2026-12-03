@@ -14,7 +14,7 @@
   --label-sky-bg: 224 242 254;     --label-sky-fg: 7 89 133;       --label-sky-solid: 14 165 233;
   --label-lime-bg: 236 252 203;    --label-lime-fg: 63 98 18;      --label-lime-solid: 132 204 22;
   --label-pink-bg: 252 231 243;    --label-pink-fg: 157 23 77;     --label-pink-solid: 236 72 153;
-  --label-gray-bg: 243 244 246;    --label-gray-fg: 55 65 81;      --label-gray-solid: 107 114 128;
+  --label-black-bg: 229 231 235;   --label-black-fg: 17 24 39;      --label-black-solid: 55 65 81;
 }
 
 .dark {
@@ -27,5 +27,5 @@
   --label-sky-bg: 12 56 82;        --label-sky-fg: 186 230 253;    --label-sky-solid: 14 165 233;
   --label-lime-bg: 42 62 16;       --label-lime-fg: 217 249 157;   --label-lime-solid: 132 204 22;
   --label-pink-bg: 84 22 52;       --label-pink-fg: 251 207 232;   --label-pink-solid: 236 72 153;
-  --label-gray-bg: 52 52 60;       --label-gray-fg: 228 228 231;   --label-gray-solid: 113 113 122;
+  --label-black-bg: 52 52 60;      --label-black-fg: 228 228 231;   --label-black-solid: 113 113 122;
 }

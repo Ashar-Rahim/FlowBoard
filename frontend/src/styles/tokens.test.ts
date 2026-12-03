@@ -36,6 +36,10 @@ describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
     }
   });
 
+  it('brand-on-white passes AA on white (chips on the board header, in both themes)', () => {
+    expect(contrast(get('brand-on-white'), [255, 255, 255])).toBeGreaterThanOrEqual(AA);
+  });
+
   it('brand-900 text passes AA on brand-50 (subtle brand badge)', () => {
     expect(contrast(get('brand-900'), get('brand-50'))).toBeGreaterThanOrEqual(AA);
   });

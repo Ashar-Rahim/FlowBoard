@@ -22,15 +22,19 @@ interface CommandDialogProps {
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
   title?: string;
+  /** Passed to cmdk's root, e.g. `shouldFilter={false}` when results come from a server. */
+  commandProps?: ComponentPropsWithoutRef<typeof CommandPrimitive>;
 }
 
-export function CommandDialog({ open, onOpenChange, children, title = 'Command palette' }: CommandDialogProps) {
+export function CommandDialog({ open, onOpenChange, children, title = 'Command palette', commandProps }: CommandDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent hideClose className="top-[15vh] translate-y-0 overflow-hidden p-0" size="md">
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">Search for a command to run</DialogDescription>
-        <Command loop>{children}</Command>
+        <Command loop {...commandProps}>
+          {children}
+        </Command>
       </DialogContent>
     </Dialog>
   );

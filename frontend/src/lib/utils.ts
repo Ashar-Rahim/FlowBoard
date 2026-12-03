@@ -31,3 +31,33 @@ export function hashString(value: string): number {
   for (let i = 0; i < value.length; i++) h = (h * 31 + value.charCodeAt(i)) | 0;
   return Math.abs(h);
 }
+
+/** URL-friendly slug from a title ("Q3 Launch!" → "q3-launch"). */
+export function slugify(value: string, fallback = 'board'): string {
+  return (
+    value
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || fallback
+  );
+}
+
+/** Path to a board, with a readable slug. */
+export function boardPath(board: { id: string; title: string }): string {
+  return `/b/${board.id}/${slugify(board.title)}`;
+}
+
+/** True on Apple platforms, where shortcuts use ⌘ instead of Ctrl. */
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+
+/** The modifier key label for shortcuts on this platform. */
+export const modKey = isMac ? '⌘' : 'Ctrl';
+
+/** True when a keyboard event comes from somewhere the user is typing. */
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+}

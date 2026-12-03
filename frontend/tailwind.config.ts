@@ -8,7 +8,7 @@ const brandSteps = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
 const brand = Object.fromEntries(brandSteps.map((s) => [s, token(`brand-${s}`)]));
 
 const labelNames = [
-  'green', 'yellow', 'orange', 'red', 'purple', 'blue', 'sky', 'lime', 'pink', 'gray',
+  'green', 'yellow', 'orange', 'red', 'purple', 'blue', 'sky', 'lime', 'pink', 'black',
 ] as const;
 const label = Object.fromEntries(
   labelNames.map((n) => [
@@ -56,7 +56,7 @@ export default {
         border: { DEFAULT: token('border'), strong: token('border-strong') },
         input: token('input'),
         ring: token('ring'),
-        brand: { ...brand, DEFAULT: token('brand-600'), text: token('brand-text') },
+        brand: { ...brand, DEFAULT: token('brand-600'), text: token('brand-text'), 'on-white': token('brand-on-white') },
         success: semantic('success'),
         warning: semantic('warning'),
         danger: semantic('danger', { hover: token('danger-hover') }),
@@ -100,6 +100,29 @@ export default {
         shimmer: {
           '0%': { backgroundPosition: '-200% 0' },
           '100%': { backgroundPosition: '200% 0' },
+        },
+        // Splash screen loading bar.
+        splash: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(200%)' },
+        },
+        // A new notification: the bell swings, the badge ripples.
+        'bell-ring': {
+          '0%, 100%': { transform: 'rotate(0)' },
+          '20%': { transform: 'rotate(14deg)' },
+          '40%': { transform: 'rotate(-12deg)' },
+          '60%': { transform: 'rotate(8deg)' },
+          '80%': { transform: 'rotate(-4deg)' },
+        },
+        // A card changed by someone else: a brief brand tint.
+        'card-flash': {
+          '0%, 30%': { backgroundColor: 'rgb(var(--brand-100))' },
+          '100%': { backgroundColor: 'rgb(var(--surface))' },
+        },
+        'badge-pulse': {
+          '0%': { boxShadow: '0 0 0 0 rgb(var(--danger) / 0.55)' },
+          '70%': { boxShadow: '0 0 0 8px rgb(var(--danger) / 0)' },
+          '100%': { boxShadow: '0 0 0 0 rgb(var(--danger) / 0)' },
         },
       },
       animation: {
