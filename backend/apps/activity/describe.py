@@ -87,11 +87,13 @@ CARD_FIELD_PHRASES = {
     "lat": "changed the location of {card}",
     "lng": "changed the location of {card}",
     "estimate_minutes": "changed the estimate of {card}",
+    "parent_id": "changed the parent card of {card}",
 }
 
 BOARD_FIELD_WORDS = {
     "description": "description",
     "background_color": "background",
+    "background_gradient": "background",
     "background_image": "background",
     "visibility": "visibility",
     "is_template": "template setting",
@@ -218,6 +220,9 @@ VERBS: dict[str, Template] = {
     "card.due_reopened": lambda c: f"marked the due date on {c.card} incomplete",
     "card.moved": _card_moved,
     "card.moved_out": lambda c: f"moved {c.card} to {c.get('to_board', 'another board')}",
+    "card.mirrored": lambda c: f"mirrored {c.card} from {c.get('source_board', 'another board')}"
+    + (f" into {c.list}" if c.get("list") else ""),
+    "card.unmirrored": lambda c: f"removed the mirror of {c.card}",
     "card.copied": _card_copied,
     "card.archived": lambda c: f"archived {c.card}",
     "card.restored": lambda c: f"restored {c.card}",

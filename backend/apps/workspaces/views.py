@@ -112,7 +112,9 @@ class WorkspaceViewSet(
             inv = services.invite(
                 actor=request.user, workspace=ws, **self.validated(s.InvitationCreateSerializer)
             )
-            return Response(s.InvitationSerializer(inv).data, status=status.HTTP_201_CREATED)
+            # Only the creator sees the link, so they can share it themselves.
+            data = {**s.InvitationSerializer(inv).data, "link": services.invitation_link(inv)}
+            return Response(data, status=status.HTTP_201_CREATED)
         qs = Invitation.objects.filter(workspace=ws, accepted_at__isnull=True)
         return Response(s.InvitationSerializer(qs, many=True).data)
 
@@ -124,6 +126,22 @@ class WorkspaceViewSet(
         )
         services.revoke_invitation(actor=request.user, invitation=inv)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=f"invitations/(?P<invitation_id>{UUID_RE})/resend",
+    )
+    def invitation_resend(self, request: Request, pk=None, invitation_id=None) -> Response:
+        """Email the invitation again. The old link stops working."""
+        ws = self.get_object()
+        inv = get_or_404(
+            Invitation.objects.select_related("workspace"), pk=invitation_id, workspace=ws
+        )
+        fresh = services.resend_invitation(actor=request.user, invitation=inv)
+        return Response(
+            {**s.InvitationSerializer(fresh).data, "link": services.invitation_link(fresh)}
+        )
 
     # ------------------------------------------------------------ collections
 

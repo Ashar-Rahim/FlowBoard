@@ -10,6 +10,7 @@ from .models import (
     Attachment,
     Card,
     CardDependency,
+    CardMirror,
     Checklist,
     ChecklistItem,
     Comment,
@@ -22,6 +23,13 @@ from .models import (
 from .selectors import card_summary
 
 # ----------------------------------------------------------------------- output
+
+
+def attachment_url(att: Attachment) -> str:
+    """Signed, short-lived link; withheld until a pending virus scan passes."""
+    if att.scan_status in (ScanStatus.PENDING, ScanStatus.INFECTED, ScanStatus.ERROR):
+        return ""
+    return att.url or (att.file.url if att.file else "")
 
 
 class ListSerializer(serializers.ModelSerializer):
@@ -54,6 +62,7 @@ class CardSerializer(serializers.ModelSerializer):
     attachment_count = serializers.IntegerField(read_only=True)
     tracked_minutes = serializers.IntegerField(read_only=True, help_text="Finished entries only")
     custom_field_values = serializers.SerializerMethodField()
+    cover_url = serializers.SerializerMethodField(help_text="Image cover, if the cover is an image")
 
     class Meta:
         model = Card
@@ -69,11 +78,13 @@ class CardSerializer(serializers.ModelSerializer):
             "due_complete",
             "priority",
             "cover_attachment_id",
+            "cover_url",
             "cover_color",
             "location_name",
             "lat",
             "lng",
             "estimate_minutes",
+            "parent_id",
             "completed_at",
             "archived_at",
             "created_by_id",
@@ -93,6 +104,12 @@ class CardSerializer(serializers.ModelSerializer):
     @extend_schema_field({"type": "object", "additionalProperties": {}})
     def get_custom_field_values(self, card: Card) -> dict[str, object]:
         return {str(v["field_id"]): v["value"] for v in (card.cf_values or [])}
+
+    def get_cover_url(self, card: Card) -> str | None:
+        att = card.cover_attachment if card.cover_attachment_id else None
+        if att is None or not (att.mime or "").startswith("image/"):
+            return None
+        return attachment_url(att) or None
 
 
 class ChecklistItemSerializer(serializers.ModelSerializer):
@@ -128,10 +145,7 @@ class AttachmentSerializer(serializers.ModelSerializer):
         ]
 
     def get_url(self, att: Attachment) -> str:
-        """Signed, short-lived link; withheld until a pending virus scan passes."""
-        if att.scan_status in (ScanStatus.PENDING, ScanStatus.INFECTED, ScanStatus.ERROR):
-            return ""
-        return att.url or (att.file.url if att.file else "")
+        return attachment_url(att)
 
 
 class DependencySerializer(serializers.ModelSerializer):
@@ -259,6 +273,7 @@ class MoveAllCardsSerializer(serializers.Serializer):
 class CardCreateSerializer(PlacementSerializer):
     list_id = serializers.UUIDField()
     title = serializers.CharField(max_length=500)
+    parent_id = serializers.UUIDField(required=False, allow_null=True)
     description = serializers.CharField(required=False, allow_blank=True)
     start_date = serializers.DateTimeField(required=False, allow_null=True)
     due_date = serializers.DateTimeField(required=False, allow_null=True)
@@ -287,6 +302,7 @@ class CardUpdateSerializer(serializers.Serializer):
         max_value=180,
     )
     estimate_minutes = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    parent_id = serializers.UUIDField(required=False, allow_null=True)
     version = serializers.IntegerField(required=False, min_value=1)
 
 
@@ -442,3 +458,40 @@ class TimeEntryUpdateSerializer(serializers.Serializer):
     ended_at = serializers.DateTimeField(required=False)
     note = serializers.CharField(max_length=500, required=False, allow_blank=True)
     billable = serializers.BooleanField(required=False)
+
+
+# ------------------------------------------------------------------ mirrors
+
+
+class MirrorSerializer(serializers.ModelSerializer):
+    """A card shown on another board. `card` needs a `with_summary` card in context."""
+
+    card = serializers.SerializerMethodField()
+    source_board_id = serializers.UUIDField(source="card.board_id", read_only=True)
+    source_board_title = serializers.CharField(source="card.board.title", read_only=True)
+
+    class Meta:
+        model = CardMirror
+        fields = [
+            "id",
+            "card_id",
+            "board_id",
+            "list_id",
+            "position",
+            "source_board_id",
+            "source_board_title",
+            "card",
+            "created_at",
+        ]
+
+    @extend_schema_field(CardSerializer)
+    def get_card(self, mirror: CardMirror) -> dict:
+        cards = self.context.get("cards") or {}
+        card = cards.get(mirror.card_id)
+        if card is None:
+            card = card_summary(mirror.card_id)
+        return CardSerializer(card).data
+
+
+class MirrorCreateSerializer(serializers.Serializer):
+    list_id = serializers.UUIDField()

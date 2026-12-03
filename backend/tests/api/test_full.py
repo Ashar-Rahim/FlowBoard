@@ -2,11 +2,14 @@
 
 import pytest
 
+from apps.boards.factories import BoardFactory, BoardMemberFactory
+from apps.boards.models import BoardRole
 from apps.cards.factories import (
     AttachmentFactory,
     CardFactory,
     CardLabelFactory,
     CardMemberFactory,
+    CardMirrorFactory,
     ChecklistItemFactory,
     CommentFactory,
     CustomFieldDefFactory,
@@ -34,21 +37,47 @@ def build(board, member, label, n_lists=3, n_cards=8):
 
 
 @pytest.mark.parametrize("n_cards", [1, 25])
-def test_full_uses_at_most_6_queries_regardless_of_size(
+def test_full_uses_at_most_7_queries_regardless_of_size(
     as_member, board, member, label, n_cards, django_assert_max_num_queries
 ):
     build(board, member, label, n_cards=n_cards)
-    with django_assert_max_num_queries(6):
+    # board, labels, members, fields, lists, cards, mirrors
+    with django_assert_max_num_queries(7):
         res = as_member.get(f"/api/v1/boards/{board.id}/full/")
     assert res.status_code == 200
     assert len(res.json()["cards"]) == 3 * n_cards
+
+
+@pytest.mark.parametrize("n_mirrors", [1, 10])
+def test_mirrors_add_one_query_whatever_their_number(
+    as_member, board, member, owner, workspace, label, n_mirrors, django_assert_max_num_queries
+):
+    build(board, member, label, n_cards=2)
+    target = next(iter(board.lists.all()))
+    for _ in range(n_mirrors):
+        source = BoardFactory(workspace=workspace, created_by=owner)
+        BoardMemberFactory(board=source, user=member, role=BoardRole.MEMBER)
+        CardMirrorFactory(card=CardFactory(list__board=source), list=target)
+    # …plus one for the mirrored cards' summaries.
+    with django_assert_max_num_queries(8):
+        res = as_member.get(f"/api/v1/boards/{board.id}/full/")
+    assert len(res.json()["mirrors"]) == n_mirrors
 
 
 def test_full_payload(as_member, board, member, label):
     field = build(board, member, label, n_lists=2, n_cards=2)
     body = as_member.get(f"/api/v1/boards/{board.id}/full/").json()
 
-    assert set(body) == {"board", "labels", "members", "custom_fields", "lists", "cards", "seq"}
+    assert set(body) == {
+        "board",
+        "labels",
+        "members",
+        "custom_fields",
+        "lists",
+        "cards",
+        "mirrors",
+        "seq",
+    }
     assert body["board"]["my_role"] == "member"
     assert body["board"]["is_starred"] is False
     assert {m["user"]["email"] for m in body["members"]} >= {

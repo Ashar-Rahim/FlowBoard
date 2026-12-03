@@ -139,6 +139,7 @@ def board_snapshot(board: Board) -> dict[str, Any]:
             "title": board.title,
             "description": board.description,
             "background_color": board.background_color,
+            "background_gradient": board.background_gradient,
             "closed": board.closed_at is not None,
         },
         "lists": lists,

@@ -67,6 +67,27 @@ def _validate_dates(card: Card) -> None:
         )
 
 
+def _validate_parent(card: Card, parent_id: Any) -> None:
+    """Subtasks are one level deep and stay on their parent's board."""
+    if parent_id is None:
+        return
+
+    def bad(message: str) -> ServiceError:
+        return ServiceError(
+            "Invalid input.", code="validation_error", fields={"parent_id": [message]}
+        )
+
+    parent = Card.objects.filter(pk=parent_id, archived_at__isnull=True).first()
+    if parent is None or parent.board_id != card.board_id:
+        raise bad("Choose a card on the same board.")
+    if card.pk and parent.pk == card.pk:
+        raise bad("A card can't be its own subtask.")
+    if parent.parent_id is not None:
+        raise bad("Subtasks can't have subtasks of their own.")
+    if card.pk and Card.objects.filter(parent_id=card.pk).exists():
+        raise bad("This card has subtasks, so it can't become one.")
+
+
 @transaction.atomic
 def create_card(
     *,
@@ -92,6 +113,7 @@ def create_card(
     )
     card.completed_at = completion_for(card, lst)
     _validate_dates(card)
+    _validate_parent(card, card.parent_id)
     card.save()
     emit_card(
         card,
@@ -117,6 +139,8 @@ def update_card(*, actor: User, card: Card, version: int | None = None, **change
             pk=changes["cover_attachment_id"],
             card=locked,
         )
+    if "parent_id" in changes:
+        _validate_parent(locked, changes["parent_id"])
     old_title, old_description = locked.title, locked.description
     changed = apply_changes(locked, changes)
     _validate_dates(locked)
@@ -171,6 +195,9 @@ def move_card(
     )
     if target.board_id != from_board_id:
         retarget_cards([locked.pk], target.board)
+        # Subtask links don't cross boards.
+        locked.parent = None
+        Card.objects.filter(parent_id=locked.pk).update(parent=None)
     if target.pk != from_list_id:
         locked.completed_at = completion_for(locked, target)
         record_transitions([locked], from_list_id=from_list_id, to_list=target, actor=actor)

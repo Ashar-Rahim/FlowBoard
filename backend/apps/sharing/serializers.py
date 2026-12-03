@@ -74,6 +74,7 @@ class SharedBoardInfoSerializer(_Ref):
     title = serializers.CharField()
     description = serializers.CharField()
     background_color = serializers.CharField()
+    background_gradient = serializers.CharField()
     closed = serializers.BooleanField()
 
 

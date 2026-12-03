@@ -13,8 +13,8 @@ from rest_framework.views import APIView
 from common.exceptions import ServiceError, error_payload
 from common.throttles import LoginRateThrottle, PasswordResetRateThrottle, RegisterRateThrottle
 
+from . import security, services
 from . import serializers as s
-from . import services
 from .cookies import clear_refresh_cookie, get_refresh_cookie, set_refresh_cookie
 
 
@@ -33,6 +33,7 @@ def _login_response(result: services.LoginResult, request: Request, http_status=
         status=http_status,
     )
     set_refresh_cookie(response, result.pair.refresh)
+    security.start_session(request, result.pair.refresh)
     return response
 
 
@@ -67,6 +68,15 @@ class LoginView(PublicAPIView):
         return _login_response(services.login(**data.validated_data), request)
 
 
+class DemoLoginView(PublicAPIView):
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(request=None, responses={200: s.AccessTokenSerializer})
+    def post(self, request: Request) -> Response:
+        """Sign in as the demo user (only when the server enables the demo)."""
+        return _login_response(services.demo_login(), request)
+
+
 class TwoFactorLoginView(PublicAPIView):
     throttle_classes = [LoginRateThrottle]
 
@@ -81,8 +91,9 @@ class RefreshView(PublicAPIView):
     @extend_schema(request=None, responses={200: s.RefreshResponseSerializer})
     def post(self, request: Request) -> Response:
         """Rotate the refresh cookie and return a new access token."""
+        old = get_refresh_cookie(request)
         try:
-            pair = services.refresh(get_refresh_cookie(request))
+            pair = services.refresh(old)
         except ServiceError as exc:
             # Also drop the dead cookie so the client stops retrying with it.
             response = Response(
@@ -90,6 +101,7 @@ class RefreshView(PublicAPIView):
             )
             clear_refresh_cookie(response)
             return response
+        security.rotate_session(request, old, pair.refresh)
         response = Response({"access": pair.access})
         set_refresh_cookie(response, pair.refresh)
         return response
@@ -98,6 +110,7 @@ class RefreshView(PublicAPIView):
 class LogoutView(PublicAPIView):
     @extend_schema(request=None, responses={204: None})
     def post(self, request: Request) -> Response:
+        security.clear_on_logout(get_refresh_cookie(request))
         services.logout(get_refresh_cookie(request))
         response = Response(status=status.HTTP_204_NO_CONTENT)
         clear_refresh_cookie(response)
@@ -169,7 +182,7 @@ class MeView(APIView):
         writable = {
             k: v
             for k, v in data.validated_data.items()
-            if k in {"full_name", "timezone", "username"}
+            if k in {"full_name", "timezone", "username", "preferences"}
         }
         user = services.update_profile(request.user, **writable)
         return Response(s.MeSerializer(user, context={"request": request}).data)
@@ -205,12 +218,16 @@ class TwoFactorSetupView(APIView):
 class TwoFactorEnableView(APIView):
     throttle_classes = [LoginRateThrottle]
 
-    @extend_schema(request=s.TOTPCodeSerializer, responses={200: s.MeSerializer})
+    @extend_schema(request=s.TOTPCodeSerializer, responses={200: s.TwoFactorEnabledSerializer})
     def post(self, request: Request) -> Response:
+        """Turn 2FA on. The response carries ten one-time backup codes, shown only now."""
         data = s.TOTPCodeSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         user = services.enable_2fa(request.user, data.validated_data["code"])
-        return Response(s.MeSerializer(user, context={"request": request}).data)
+        codes = security.new_backup_codes(user)
+        return Response(
+            {"user": s.MeSerializer(user, context={"request": request}).data, "backup_codes": codes}
+        )
 
 
 class TwoFactorDisableView(APIView):
@@ -246,3 +263,130 @@ class OAuthView(PublicAPIView):
         data.is_valid(raise_exception=True)
         result = services.oauth_login(request._request, provider, data.validated_data["code"])
         return _login_response(result, request)
+
+
+# ------------------------------------------------------------------ account security
+
+
+class PasswordChangeView(APIView):
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(request=s.PasswordChangeSerializer, responses={200: s.AccessTokenSerializer})
+    def post(self, request: Request) -> Response:
+        """Change the password. Every other device is signed out; this one gets new tokens."""
+        data = s.PasswordChangeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        pair = security.change_password(request, request.user, **data.validated_data)
+        response = Response({"access": pair.access})
+        set_refresh_cookie(response, pair.refresh)
+        return response
+
+
+class EmailChangeView(APIView):
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(request=s.EmailChangeSerializer, responses={200: s.MeSerializer})
+    def post(self, request: Request) -> Response:
+        """Change the sign-in email (needs the password). A verification link goes to it."""
+        data = s.EmailChangeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = security.change_email(request.user, **data.validated_data)
+        return Response(s.MeSerializer(user, context={"request": request}).data)
+
+
+class SessionListView(APIView):
+    @extend_schema(responses={200: s.SessionSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        """Devices signed in to this account, the current one first."""
+        current = security.current_session_id(request.user, get_refresh_cookie(request))
+        rows = [
+            {
+                "id": x.pk,
+                "user_agent": x.user_agent,
+                "ip": x.ip,
+                "created_at": x.created_at,
+                "last_seen_at": x.last_seen_at,
+                "current": x.pk == current,
+            }
+            for x in security.live_sessions(request.user)
+        ]
+        rows.sort(key=lambda r: not r["current"])
+        return Response(s.SessionSerializer(rows, many=True).data)
+
+
+class SessionDetailView(APIView):
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, pk=None) -> Response:
+        """Sign that device out (within the access token's lifetime)."""
+        security.revoke_session(request.user, pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SessionRevokeOthersView(APIView):
+    @extend_schema(
+        request=None,
+        responses={200: {"type": "object", "properties": {"revoked": {"type": "integer"}}}},
+    )
+    def post(self, request: Request) -> Response:
+        """Sign out every device except this one."""
+        return Response(
+            {"revoked": security.revoke_other_sessions(request.user, get_refresh_cookie(request))}
+        )
+
+
+class TwoFactorStatusView(APIView):
+    @extend_schema(responses={200: s.TwoFactorStatusSerializer})
+    def get(self, request: Request) -> Response:
+        return Response(
+            {
+                "enabled": request.user.has_2fa,
+                "backup_codes_left": security.backup_codes_left(request.user),
+            }
+        )
+
+
+class BackupCodesView(APIView):
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(request=s.TOTPCodeSerializer, responses={200: s.BackupCodesSerializer})
+    def post(self, request: Request) -> Response:
+        """New backup codes (the old ones stop working). Needs a current 2FA code."""
+        from . import totp
+
+        data = s.TOTPCodeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = request.user
+        if not user.has_2fa:
+            raise ServiceError("Turn on two-factor authentication first.", code="2fa_disabled")
+        if not totp.verify(user, user.totp_secret, data.validated_data["code"]):
+            raise ServiceError("Invalid authentication code.", code="invalid_totp")
+        codes = security.new_backup_codes(user)
+        return Response({"codes": codes, "remaining": len(codes)})
+
+
+class ConnectionListView(APIView):
+    @extend_schema(responses={200: s.ConnectionSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        """Google / GitHub accounts connected for sign-in."""
+        return Response(s.ConnectionSerializer(security.connections(request.user), many=True).data)
+
+
+class ConnectionDetailView(APIView):
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, provider: str) -> Response:
+        security.unlink(request.user, provider)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class OAuthLinkView(APIView):
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(
+        request=s.OAuthCodeSerializer, responses={200: s.ConnectionSerializer(many=True)}
+    )
+    def post(self, request: Request, provider: str) -> Response:
+        """Connect a provider account to the signed-in user (the `code` from its callback)."""
+        data = s.OAuthCodeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        security.link(request._request, request.user, provider, data.validated_data["code"])
+        return Response(s.ConnectionSerializer(security.connections(request.user), many=True).data)

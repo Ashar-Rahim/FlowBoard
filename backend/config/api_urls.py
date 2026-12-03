@@ -9,6 +9,7 @@ from apps.cards import views as cards
 from apps.notifications.views import NotificationPreferencesView, NotificationViewSet
 from apps.reports import views as reports
 from apps.sharing import views as sharing
+from apps.transfer import views as transfer
 from apps.workspaces.views import AcceptInvitationView, WorkspaceViewSet
 from common.viewsets import UUID_RE
 
@@ -91,6 +92,17 @@ urlpatterns = [
         name="share-link-detail",
     ),
     path("share/<str:token>/", sharing.SharedBoardView.as_view(), name="share-view"),
+    path("boards/<uuid:board_id>/export/", transfer.BoardExportView.as_view(), name="board-export"),
+    path(
+        "workspaces/<uuid:workspace_id>/exports/",
+        transfer.WorkspaceExportView.as_view(),
+        name="workspace-exports",
+    ),
+    path(
+        "workspaces/<uuid:workspace_id>/import/",
+        transfer.BoardImportView.as_view(),
+        name="board-import",
+    ),
     path("me/tasks/", reports.MyTasksView.as_view(), name="my-tasks"),
     path("reports/timesheet/", reports.TimesheetView.as_view(), name="timesheet"),
     path(

@@ -58,9 +58,10 @@ If a host port is already in use, change `WEB_PORT`, `DB_PORT`, `REDIS_PORT`,
 |----------------------------------|---------------------------------------------------------|
 | `POST register/`, `login/`       | → `{access, user}`; refresh token set as httpOnly cookie |
 | `POST login/2fa/`                | `{challenge_token, code}` when login said `2fa_required` |
+| `POST login/demo/`               | signs in as the seeded demo user; `404 demo_unavailable` unless `DEMO_LOGIN_ENABLED` |
 | `POST refresh/`, `logout/`       | use the cookie; refresh rotates, logout blacklists       |
-| `POST verify-email/` (`resend/`) | `{token}` from the emailed link                          |
-| `POST password/forgot/`, `reset/`| reset revokes every session of the user                  |
+| `POST verify-email/` (`resend/`) | `{token}` from the emailed link `{FRONTEND_URL}/verify-email/<token>` |
+| `POST password/forgot/`, `reset/`| link is `{FRONTEND_URL}/reset-password/<uid>.<token>`; reset revokes every session |
 | `GET/PATCH me/`, `POST/DELETE me/avatar/` | profile                                         |
 | `POST 2fa/setup/`, `enable/`, `disable/` | TOTP; setup returns an `otpauth://` URL for the QR |
 | `GET/POST oauth/{google,github}/`| GET → authorization URL + state; POST `{code}` → login   |
@@ -75,14 +76,24 @@ Full, interactive reference: <http://localhost:8010/api/docs/>. All IDs are UUID
 
 | Resource | Endpoints |
 |---|---|
-| Workspaces | `workspaces/` CRUD · `{id}/members/[{user_id}/]` · `{id}/invitations/[{id}/]` · `{id}/collections/[{id}/]` · `{id}/templates/` · `invitations/accept/` `{token}` |
-| Boards | `boards/` CRUD (`?workspace= &collection= &starred= &closed= &is_template=`) · `{id}/full/` (whole board, ≤ 6 queries) · `members/` · `labels/` · `custom-fields/` · `star/` · `close/` · `reopen/` · `copy/` · `boards/from-template/` |
+| Workspaces | `workspaces/` CRUD · `{id}/members/[{user_id}/]` · `{id}/invitations/[{id}/]` · `{id}/collections/[{id}/]` · `{id}/templates/` · `invitations/accept/` `{token}` (creating an invitation returns a copyable `link`; accepting still requires the invitee's email) |
+| Boards | `boards/` CRUD (`?workspace= &collection= &starred= &closed= &is_template=`) · `{id}/full/` (whole board plus `mirrors` shown on it, ≤ 7 queries, +1 when it has mirrors) · `members/` · `labels/` · `custom-fields/` · `star/` · `close/` · `reopen/` · `copy/` · `background/` (POST multipart `image` ≤ 10 MB jpeg/png/gif/webp, DELETE) · `boards/from-template/`. Backgrounds: `background_image_url` > `background_gradient` (aurora, sunset, ocean, forest, lagoon, dusk, peach, berry, mint, ember, sky, slate) > `background_color` |
 | Labels, fields | `labels/{id}/`, `custom-fields/{id}/` (PATCH, DELETE) |
 | Lists | `lists/?board=` · `lists/` POST · `{id}/` PATCH/DELETE · `move/` · `archive/` · `copy/` · `move-all-cards/` |
-| Cards | `cards/` (`?board= &list= &member=<id\|me> &label= &due=overdue\|today\|week\|none &priority= &has_custom_field=`) · `{id}/` · `move/` `{list_id, after_id, before_id, version}` · `copy/` · `archive/` · `members/[{user_id}/]` · `labels/[{label_id}/]` · `checklists/` · `comments/` · `attachments/` (multipart `file` or JSON `url`) · `custom-field-values/` (PUT) · `dependencies/` · `watch/` |
+| Cards | `cards/` (`?board= &list= &member=<id\|me> &label= &due=overdue\|today\|week\|none &priority= &has_custom_field=`) · `{id}/` · `move/` `{list_id, after_id, before_id, version}` · `copy/` · `archive/` · `members/[{user_id}/]` · `labels/[{label_id}/]` · `checklists/` · `comments/` · `attachments/` (multipart `file` or JSON `url`) · `custom-field-values/` (PUT) · `dependencies/` · `watch/` · `mirrors/` GET/POST `{list_id}` · `mirrors/{mirror_id}/` DELETE |
 | Card parts | `checklists/{id}/` · `checklist-items/[{id}/]` · `comments/{id}/` · `comments/{id}/reactions/` (POST `{emoji}`, DELETE `?emoji=`) · `attachments/{id}/` · `dependencies/{id}/` |
 | Archive | `archive/?board=` → `{lists, cards}` · `archive/{lists\|cards}/{id}/restore/` POST · `archive/{lists\|cards}/{id}/` DELETE (permanent) |
 | Search | `search/?q=` (Postgres websearch syntax; `&board= &workspace= &archived=true`) · `saved-searches/` CRUD |
+
+**Subtasks, covers, mirrors:** a card's `parent_id` (POST/PATCH; `null` detaches) makes it a
+subtask of another card on the same board, one level deep (a subtask can't have subtasks, and a
+card with subtasks can't become one); moving a card to another board detaches it from its parent
+and its subtasks from it. `cover_url` is the URL of the cover attachment when it is an image
+(`null` for links and other files), so tiles can show it without loading attachments. A
+**mirror** shows a card on another board you can edit (`POST cards/{id}/mirrors/ {list_id}`;
+needs view on the source); it is listed in that board's `full.mirrors` only for people who can
+see the source card, and emits `mirror.created` / `mirror.deleted` on the target board. Edits
+happen on the source card; the target board isn't sent the card's later events.
 
 **Positions:** send `after_id` (the item directly above) and/or `before_id` (directly below);
 omit both to append. **Concurrency:** every board, list and card has an integer `version`.

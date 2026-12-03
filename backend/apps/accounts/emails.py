@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
@@ -21,12 +21,12 @@ def _queue(to: str, subject: str, template: str, context: dict) -> None:
     transaction.on_commit(lambda: send_email.delay(to, subject, body))
 
 
-def _frontend(path: str, **params: str) -> str:
-    return f"{settings.FRONTEND_URL}{path}?{urlencode(params)}"
+def _frontend(path: str) -> str:
+    return f"{settings.FRONTEND_URL}{path}"
 
 
 def send_verification_email(user: User) -> None:
-    link = _frontend("/verify-email", token=make_email_verification_token(user))
+    link = _frontend(f"/verify-email/{quote(make_email_verification_token(user), safe='')}")
     _queue(
         user.email,
         "Confirm your FlowBoard email",
@@ -41,7 +41,8 @@ def send_verification_email(user: User) -> None:
 
 def send_password_reset_email(user: User) -> None:
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    link = _frontend("/reset-password", uid=uid, token=default_token_generator.make_token(user))
+    # One path segment, "<uid>.<token>": neither part can contain a dot.
+    link = _frontend(f"/reset-password/{uid}.{default_token_generator.make_token(user)}")
     _queue(
         user.email,
         "Reset your FlowBoard password",

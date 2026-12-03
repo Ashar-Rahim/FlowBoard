@@ -632,3 +632,47 @@ def test_variables(card, member):
         "{cardname} / {listname} / {duedate} / {username} / {nope}", card=card, user=member
     )
     assert text == f"Write the spec / To Do / Dec 24, 2026 18:00 / {member.full_name} / {{nope}}"
+
+
+def test_rule_list_shows_run_count_and_last_status(
+    as_member, board, card, done, shipped, run, django_assert_max_num_queries
+):
+    rule = make_rule(
+        as_member,
+        board,
+        {"type": "card.moved_to_list", "list_id": str(done.id)},
+        [{"type": "add_label", "label_id": str(shipped.id)}],
+    )
+    assert (rule["run_count"], rule["last_run_status"], rule["last_run_at"]) == (0, None, None)
+    run(move, as_member, card, done)
+    # A second rule: the list stays one query whatever the number of rules.
+    make_rule(as_member, board, {"type": "card.created"}, [{"type": "mark_due_complete"}], name="B")
+    with django_assert_max_num_queries(6):
+        rules = as_member.get(f"{API}/boards/{board.id}/rules/").json()
+    first = next(r for r in rules if r["id"] == rule["id"])
+    assert (first["run_count"], first["last_run_status"]) == (1, "success")
+    assert first["last_run_at"] is not None
+    # PATCH answers with the same stats.
+    res = as_member.patch(
+        f"{API}/boards/{board.id}/rules/{rule['id']}/", {"enabled": False}, format="json"
+    )
+    assert res.json()["run_count"] == 1
+
+
+def test_finished_runs_are_broadcast(as_member, board, card, done, shipped, run):
+    make_rule(
+        as_member,
+        board,
+        {"type": "card.moved_to_list", "list_id": str(done.id)},
+        [{"type": "add_label", "label_id": str(shipped.id)}],
+    )
+    with mock.patch("common.services.broadcast") as broadcast:
+        run(move, as_member, card, done)
+    ran = [c.args for c in broadcast.call_args_list if c.args[1] == "automation.ran"]
+    assert len(ran) == 1
+    payload = ran[0][2]["run"]
+    assert (payload["status"], payload["source"], payload["card_id"]) == (
+        "success",
+        "rule",
+        str(card.id),
+    )

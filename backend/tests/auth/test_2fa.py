@@ -34,7 +34,8 @@ def test_enable_with_valid_code(auth_client, user):
     secret = auth_client.post(SETUP).json()["secret"]
     res = auth_client.post(ENABLE, {"code": totp_now(secret)})
     assert res.status_code == 200
-    assert res.json()["has_2fa"] is True
+    assert res.json()["user"]["has_2fa"] is True
+    assert len(res.json()["backup_codes"]) == 10
     user.refresh_from_db()
     assert user.totp_secret == secret
 

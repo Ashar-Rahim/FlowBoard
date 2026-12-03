@@ -53,6 +53,9 @@ SERVER_EVENTS: frozenset[str] = frozenset(
         "card.member_removed",
         "card.label_added",
         "card.label_removed",
+        # a card from another board shown here (payload: mirror with its card) / removed
+        "mirror.created",
+        "mirror.deleted",
         # card parts
         "comment.created",
         "comment.updated",
@@ -82,6 +85,8 @@ SERVER_EVENTS: frozenset[str] = frozenset(
         "time_entry.deleted",
         # rules, buttons, scheduled commands and the incoming webhook changed
         "automation.changed",
+        # a rule, button or scheduled command finished (payload: the run, as in the run log)
+        "automation.ran",
         # a public share link was created or revoked (count only, never the token)
         "board.share_links_changed",
         # the activity feed: one per Activity row, right after the event that caused it

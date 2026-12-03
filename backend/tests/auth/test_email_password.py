@@ -84,7 +84,7 @@ def test_resend_verification_requires_auth(api_client):
 
 
 def _reset_link(mail) -> dict[str, str]:
-    m = re.search(r"/reset-password\?uid=([^&\s]+)&token=(\S+)", mail.body)
+    m = re.search(r"/reset-password/([\w-]+)\.(\S+)", mail.body)
     assert m, mail.body
     return {"uid": m.group(1), "token": m.group(2)}
 

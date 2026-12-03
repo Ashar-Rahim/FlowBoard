@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -35,6 +37,7 @@ from common.exceptions import ServiceError
 from common.ordering import place
 from common.permissions import can_admin_board, can_view_board, require_board, require_workspace
 from common.services import apply_changes, bump, check_version, emit, get_or_404, lock
+from common.sniff import HEAD_BYTES, sniff
 
 from .models import (
     Board,
@@ -56,6 +59,9 @@ DEFAULT_LABEL_COLORS = [
     LabelColor.PURPLE,
     LabelColor.BLUE,
 ]
+
+
+logger = logging.getLogger(__name__)
 
 
 def board_payload(board: Board) -> dict:
@@ -110,6 +116,7 @@ def create_board(
     description: str = "",
     visibility: str = BoardVisibility.WORKSPACE,
     background_color: str | None = None,
+    background_gradient: str = "",
     collection_id: Any = None,
     is_template: bool = False,
     default_labels: bool = True,
@@ -124,6 +131,7 @@ def create_board(
         description=description,
         visibility=visibility,
         background_color=background_color or "#0079bf",
+        background_gradient=background_gradient,
         collection=_collection(workspace, collection_id),
         is_template=is_template,
         created_by=actor,
@@ -138,9 +146,14 @@ def create_board(
 @transaction.atomic
 def update_board(*, actor: User, board: Board, version: int | None = None, **changes: Any) -> Board:
     """Edit board fields. Visibility, template flag and permissions need board admin."""
-    admin_only = {"visibility", "is_template", "comment_permission", "invite_permission"} & set(
-        changes
-    )
+    admin_only = {
+        "visibility",
+        "is_template",
+        "comment_permission",
+        "invite_permission",
+        "card_covers",
+        "card_aging",
+    } & set(changes)
     require_board(actor, board, "admin" if admin_only else "edit")
     if changes.get("visibility") == BoardVisibility.PUBLIC != board.visibility:
         require_public_allowed(actor, board.workspace_id)
@@ -171,13 +184,70 @@ def _audit_board_changes(actor: User, board: Board, before: dict, changed: list[
             data={"from": before["visibility"], "to": board.visibility},
         )  # fmt: skip
     perms = {f: {"from": before[f], "to": getattr(board, f)} for f in before if f in changed}
-    perms.pop("visibility", None)
-    perms.pop("is_template", None)
+    for f in ("visibility", "is_template", "card_covers", "card_aging"):
+        perms.pop(f, None)
     if perms:
         record(
             AuditAction.BOARD_PERMISSIONS, actor=actor, workspace=board.workspace_id,
             target=board, data={"changes": perms},
         )  # fmt: skip
+
+
+BACKGROUND_CONTENT_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+@transaction.atomic
+def set_board_background(*, actor: User, board: Board, upload: Any) -> Board:
+    """Upload a background image (it shows over the gradient and colour)."""
+    require_board(actor, board, "edit")
+    if upload.size > settings.BOARD_BACKGROUND_MAX_BYTES:
+        mb = settings.BOARD_BACKGROUND_MAX_BYTES // (1024 * 1024)
+        raise ServiceError(
+            "Invalid input.", code="validation_error", fields={"image": [f"Max size is {mb} MB."]}
+        )
+    head = upload.read(HEAD_BYTES)
+    upload.seek(0)
+    kind = sniff(head, getattr(upload, "content_type", ""), upload.name)
+    if kind not in BACKGROUND_CONTENT_TYPES:
+        raise ServiceError(
+            "Invalid input.",
+            code="validation_error",
+            fields={"image": ["Use a JPEG, PNG, GIF or WebP image."]},
+        )
+    locked = lock(Board.objects, board.pk)
+    old = locked.background_image.name if locked.background_image else None
+    locked.background_image.save(upload.name, upload, save=False)
+    bump(locked)
+    locked.save()
+    if old:
+        _delete_file_on_commit(locked.background_image.storage, old)
+    _emit_board(locked, "board.updated", actor=actor, data={"fields": ["background_image"]})
+    return locked
+
+
+@transaction.atomic
+def remove_board_background(*, actor: User, board: Board) -> Board:
+    require_board(actor, board, "edit")
+    locked = lock(Board.objects, board.pk)
+    if not locked.background_image:
+        return locked
+    old, storage = locked.background_image.name, locked.background_image.storage
+    locked.background_image = ""
+    bump(locked)
+    locked.save()
+    _delete_file_on_commit(storage, old)
+    _emit_board(locked, "board.updated", actor=actor, data={"fields": ["background_image"]})
+    return locked
+
+
+def _delete_file_on_commit(storage: Any, name: str) -> None:
+    def _delete() -> None:
+        try:
+            storage.delete(name)
+        except Exception:
+            logger.warning("Could not delete old background %s", name, exc_info=True)
+
+    transaction.on_commit(_delete)
 
 
 @transaction.atomic
@@ -700,6 +770,7 @@ def copy_board(
             source.visibility if target_ws.pk == source.workspace_id else BoardVisibility.WORKSPACE
         ),
         background_color=source.background_color,
+        background_gradient=source.background_gradient,
         default_labels=False,
     )
     _copy_contents(source, board, actor=actor, keep_cards=keep_cards)

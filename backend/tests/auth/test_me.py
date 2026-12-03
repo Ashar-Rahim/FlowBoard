@@ -34,6 +34,8 @@ def test_get_me(auth_client, user):
         "timezone": "UTC",
         "is_email_verified": True,
         "has_2fa": False,
+        "has_password": True,
+        "preferences": {},
         "date_joined": body["date_joined"],
     }
 

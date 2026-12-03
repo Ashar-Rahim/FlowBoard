@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from django.db.models import Count, OuterRef, QuerySet, Subquery
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -46,8 +47,10 @@ class _BoardChild(ServiceViewSet):
     pagination_class = None
 
     def get_queryset(self):
-        return self.model.objects.filter(board_id=self.kwargs["board_id"]).select_related(
-            "created_by", "board"
+        return with_run_stats(
+            self.model.objects.filter(board_id=self.kwargs["board_id"]).select_related(
+                "created_by", "board"
+            )
         )
 
     def _get(self, board_id: Any, pk: Any) -> Any:
@@ -64,7 +67,10 @@ class _BoardChild(ServiceViewSet):
         obj = services.create(
             self.model, actor=request.user, board=_board(request, board_id), **data
         )
-        return Response(self.get_serializer(obj).data, status=status.HTTP_201_CREATED)
+        return Response(
+            self.get_serializer(self.get_queryset().get(pk=obj.pk)).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     def retrieve(self, request: Request, board_id=None, pk=None) -> Response:
         return Response(self.get_serializer(self._get(board_id, pk)).data)
@@ -72,11 +78,23 @@ class _BoardChild(ServiceViewSet):
     def partial_update(self, request: Request, board_id=None, pk=None) -> Response:
         obj = self._get(board_id, pk)
         data = self.validated(self.write_serializer, partial=True)
-        return Response(self.get_serializer(services.update(obj, actor=request.user, **data)).data)
+        services.update(obj, actor=request.user, **data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=obj.pk)).data)
 
     def destroy(self, request: Request, board_id=None, pk=None) -> Response:
         services.delete(self._get(board_id, pk), actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def with_run_stats(qs: QuerySet) -> QuerySet:
+    """Run count and the latest run's status/time, in the same query (for the rule list)."""
+    fk = {Rule: "rule", Button: "button", ScheduledCommand: "command"}[qs.model]
+    latest = RuleRun.objects.filter(**{fk: OuterRef("pk")}).order_by("-started_at")
+    return qs.annotate(
+        run_count=Count("runs"),
+        last_run_status=Subquery(latest.values("status")[:1]),
+        latest_run_at=Subquery(latest.values("started_at")[:1]),
+    )
 
 
 def _child(model: type, read: type, write: type, doc: str) -> type:

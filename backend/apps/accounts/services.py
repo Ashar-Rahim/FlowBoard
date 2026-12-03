@@ -120,10 +120,24 @@ def login(*, email: str, password: str) -> LoginResult:
     return _complete_login(user)
 
 
+def demo_login() -> LoginResult:
+    """Sign in as the seeded demo user, without a password. Off unless DEMO_LOGIN_ENABLED."""
+    user = None
+    if settings.DEMO_LOGIN_ENABLED:
+        user = get_user_model().objects.filter(email__iexact=settings.DEMO_USER_EMAIL).first()
+    if user is None or not user.is_active:
+        raise ServiceError(
+            "The demo isn't available on this server.", code="demo_unavailable", status_code=404
+        )
+    return _complete_login(user)
+
+
 def complete_2fa_login(*, challenge_token: str, code: str) -> LoginResult:
     """Second login step: exchange a challenge token + TOTP code for tokens."""
+    from .security import use_backup_code
+
     user = tokens.read_2fa_challenge(challenge_token)
-    if not totp.verify(user, user.totp_secret, code):
+    if not totp.verify(user, user.totp_secret, code) and not use_backup_code(user, code):
         raise ServiceError("Invalid authentication code.", code="invalid_totp")
     return _complete_login(user)
 
@@ -192,10 +206,39 @@ def reset_password(*, uid: str, token: str, new_password: str) -> User:
 # ------------------------------------------------------------------------- profile
 
 
+PREFERENCE_CHOICES = {
+    "theme": {"light", "dark", "system"},
+    "density": {"comfortable", "compact"},
+    "reduce_motion": {True, False},
+}
+
+
+def _clean_preferences(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ServiceError(
+            "Invalid input.",
+            code="validation_error",
+            fields={"preferences": ["Expected an object."]},
+        )
+    errors = [
+        f"{k}: expected one of {', '.join(sorted(map(str, PREFERENCE_CHOICES[k])))}."
+        for k, v in value.items()
+        if k in PREFERENCE_CHOICES and v not in PREFERENCE_CHOICES[k]
+    ]
+    unknown = sorted(set(value) - set(PREFERENCE_CHOICES))
+    if unknown:
+        errors.append(f"Unknown: {', '.join(unknown)}.")
+    if errors:
+        raise ServiceError(
+            "Invalid input.", code="validation_error", fields={"preferences": errors}
+        )
+    return value
+
+
 @transaction.atomic
 def update_profile(user: User, **changes: Any) -> User:
-    """Update editable profile fields (full_name, timezone, username)."""
-    allowed = {"full_name", "timezone", "username"}
+    """Update editable profile fields (full_name, timezone, username, preferences)."""
+    allowed = {"full_name", "timezone", "username", "preferences"}
     unknown = set(changes) - allowed
     if unknown:
         raise ServiceError(f"Cannot update: {', '.join(sorted(unknown))}.")
@@ -221,6 +264,11 @@ def update_profile(user: User, **changes: Any) -> User:
                 code="validation_error",
                 fields={"username": ["This username is taken."]},
             )
+    if "preferences" in changes:
+        changes["preferences"] = {
+            **(user.preferences or {}),
+            **_clean_preferences(changes["preferences"]),
+        }
     for field, value in changes.items():
         setattr(user, field, value.strip() if isinstance(value, str) else value)
     if changes:
@@ -293,9 +341,13 @@ def enable_2fa(user: User, code: str) -> User:
         raise ServiceError("Start 2FA setup first, or it expired.", code="2fa_setup_required")
     if not totp.verify(user, secret, code):
         raise ServiceError("Invalid authentication code.", code="invalid_totp")
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
     totp.pop_pending_secret(user)
     user.totp_secret = secret
     user.save(update_fields=["totp_secret"])
+    record(AuditAction.TWO_FACTOR_ENABLED, actor=user, target=user)
     return user
 
 
@@ -310,10 +362,18 @@ def disable_2fa(user: User, *, password: str, code: str) -> User:
             code="validation_error",
             fields={"password": ["Incorrect password."]},
         )
-    if not totp.verify(user, user.totp_secret, code):
+    from apps.audit.models import AuditAction
+    from apps.audit.services import record
+
+    from .models import BackupCode
+    from .security import use_backup_code
+
+    if not totp.verify(user, user.totp_secret, code) and not use_backup_code(user, code):
         raise ServiceError("Invalid authentication code.", code="invalid_totp")
     user.totp_secret = None
     user.save(update_fields=["totp_secret"])
+    BackupCode.objects.filter(user=user).delete()
+    record(AuditAction.TWO_FACTOR_DISABLED, actor=user, target=user)
     return user
 
 

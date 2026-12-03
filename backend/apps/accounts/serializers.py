@@ -10,6 +10,8 @@ from .models import USERNAME_RE, User, validate_timezone
 class MeSerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
     has_2fa = serializers.BooleanField(read_only=True)
+    has_password = serializers.SerializerMethodField()
+    preferences = serializers.JSONField(required=False)
     timezone = serializers.CharField(max_length=64, validators=[validate_timezone], required=False)
     username = serializers.CharField(max_length=30, required=False)
 
@@ -24,12 +26,17 @@ class MeSerializer(serializers.ModelSerializer):
             "timezone",
             "is_email_verified",
             "has_2fa",
+            "has_password",
+            "preferences",
             "date_joined",
         ]
         read_only_fields = ["id", "email", "is_email_verified", "date_joined"]
 
     def get_avatar_url(self, user: User) -> str | None:
         return user.avatar.url if user.avatar else None
+
+    def get_has_password(self, user: User) -> bool:
+        return user.has_usable_password()
 
     def validate_username(self, value: str) -> str:
         value = value.strip().lstrip("@").lower()
@@ -102,6 +109,49 @@ class PasswordResetSerializer(serializers.Serializer):
 
 class AvatarSerializer(serializers.Serializer):
     avatar = serializers.ImageField()
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    current_password = serializers.CharField(
+        max_length=128, trim_whitespace=False, required=False, allow_blank=True, default=""
+    )
+    new_password = serializers.CharField(max_length=128, trim_whitespace=False)
+
+
+class EmailChangeSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(max_length=128, trim_whitespace=False)
+
+
+class SessionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    user_agent = serializers.CharField()
+    ip = serializers.IPAddressField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    last_seen_at = serializers.DateTimeField()
+    current = serializers.BooleanField()
+
+
+class BackupCodesSerializer(serializers.Serializer):
+    codes = serializers.ListField(child=serializers.CharField())
+    remaining = serializers.IntegerField()
+
+
+class TwoFactorEnabledSerializer(serializers.Serializer):
+    user = serializers.DictField(help_text="The profile, as in GET me/")
+    backup_codes = serializers.ListField(child=serializers.CharField(), help_text="Shown once")
+
+
+class TwoFactorStatusSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    backup_codes_left = serializers.IntegerField()
+
+
+class ConnectionSerializer(serializers.Serializer):
+    provider = serializers.CharField()
+    uid = serializers.CharField(allow_blank=True)
+    email = serializers.CharField(allow_blank=True)
+    connected_at = serializers.DateTimeField()
 
 
 class TOTPCodeSerializer(serializers.Serializer):

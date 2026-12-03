@@ -33,6 +33,7 @@ from apps.cards.models import (
 )
 from apps.cards.selectors import live_cards
 from common.exceptions import ServiceError
+from common.services import emit
 
 from .actions import Context, run_action
 from .bot import flowbot
@@ -166,8 +167,15 @@ def _rate_ok(board_id: Any) -> bool:
     return count <= MAX_RUNS_PER_MINUTE
 
 
+def _announce(run: RuleRun) -> None:
+    """Tell the board a run finished, so open rule lists and run logs refresh."""
+    from .serializers import RuleRunSerializer
+
+    emit(run.board_id, "automation.ran", {"run": RuleRunSerializer(run).data}, actor=flowbot())
+
+
 def _skip(source: dict, board_id: Any, card_id: Any, event: dict, depth: int, reason: str) -> None:
-    RuleRun.objects.create(
+    run = RuleRun.objects.create(
         board_id=board_id,
         card_id=card_id,
         status=RunStatus.SKIPPED,
@@ -177,6 +185,7 @@ def _skip(source: dict, board_id: Any, card_id: Any, event: dict, depth: int, re
         depth=depth,
         **source,
     )
+    _announce(run)
 
 
 # ------------------------------------------------------------------------ running
@@ -262,6 +271,7 @@ def _execute(
     run.error = "\n".join(errors[:20])
     run.duration_ms = int((time.monotonic() - clock) * 1000)
     run.save(update_fields=["status", "error", "duration_ms"])
+    _announce(run)
     return run
 
 

@@ -101,6 +101,9 @@ class User(AbstractUser):
     token_version = models.PositiveIntegerField(default=0)
     # Last authenticated API request (updated at most every few minutes).
     last_active_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # UI preferences that follow the person between devices: {"theme": "light|dark|system",
+    # "density": "comfortable|compact"}. Validated in services.update_profile.
+    preferences = models.JSONField(default=dict, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS: list[str] = []
@@ -128,3 +131,37 @@ class User(AbstractUser):
     @property
     def has_2fa(self) -> bool:
         return bool(self.totp_secret)
+
+
+class UserSession(models.Model):
+    """A signed-in device: one per login, following its refresh token through rotations."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sessions")
+    # The `jti` of the session's current refresh token (changes on every refresh).
+    jti = models.CharField(max_length=255, unique=True)
+    user_agent = models.CharField(max_length=300, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-last_seen_at"]
+        indexes = [models.Index(fields=["user", "revoked_at"], name="session_user_live_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} @ {self.user_agent[:40] or 'unknown device'}"
+
+
+class BackupCode(models.Model):
+    """One-time 2FA recovery code, stored hashed (like a password)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="backup_codes")
+    code_hash = models.CharField(max_length=128)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"backup code for {self.user_id}"

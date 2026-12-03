@@ -167,6 +167,10 @@ CELERY_BEAT_SCHEDULE: dict = {
         "task": "apps.reports.tasks.snapshot_list_counts",
         "schedule": crontab(hour=23, minute=55),
     },
+    "transfer-purge-exports": {
+        "task": "apps.transfer.tasks.purge_exports",
+        "schedule": crontab(hour=4, minute=10),
+    },
 }
 
 # ------------------------------------------------------------------ notifications
@@ -261,6 +265,10 @@ EMAIL_VERIFICATION_MAX_AGE = timedelta(days=3)
 TWO_FACTOR_CHALLENGE_MAX_AGE = timedelta(minutes=5)
 TWO_FACTOR_ISSUER = env("TWO_FACTOR_ISSUER", default="FlowBoard")
 AVATAR_MAX_BYTES = env.int("AVATAR_MAX_BYTES", default=5 * 1024 * 1024)
+BOARD_BACKGROUND_MAX_BYTES = env.int("BOARD_BACKGROUND_MAX_BYTES", default=10 * 1024 * 1024)
+# "Try the demo" on the login page signs in as this seeded user (`make seed`).
+DEMO_LOGIN_ENABLED = env.bool("DEMO_LOGIN_ENABLED", default=DEBUG)
+DEMO_USER_EMAIL = env("DEMO_USER_EMAIL", default="demo@flowboard.local")
 ATTACHMENT_MAX_BYTES = env.int("ATTACHMENT_MAX_BYTES", default=25 * 1024 * 1024)
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 PASSWORD_RESET_TIMEOUT = 60 * 60  # seconds; Django's reset-token lifetime

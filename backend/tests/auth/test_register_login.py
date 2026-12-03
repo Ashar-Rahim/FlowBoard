@@ -47,7 +47,7 @@ def test_register_creates_user_logs_in_and_sends_verification(
 
     assert len(mailoutbox) == 1
     assert mailoutbox[0].to == ["new.user@example.com"]
-    assert "http://localhost:5173/verify-email?token=" in mailoutbox[0].body
+    assert "http://localhost:5173/verify-email/" in mailoutbox[0].body
 
 
 def test_register_duplicate_email_is_case_insensitive(api_client):
@@ -174,3 +174,29 @@ def test_logout_blacklists_refresh_and_clears_cookie(logged_in):
 
 def test_logout_is_idempotent_without_cookie(api_client):
     assert api_client.post(LOGOUT).status_code == 204
+
+
+# ---------------------------------------------------------------------- demo login
+
+DEMO = "/api/v1/auth/login/demo/"
+
+
+def test_demo_login_signs_in_the_demo_user(api_client, settings):
+    settings.DEMO_LOGIN_ENABLED = True
+    UserFactory(email="demo@flowboard.local", full_name="Demo User")
+    res = api_client.post(DEMO)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["access"]
+    assert body["user"]["email"] == "demo@flowboard.local"
+    assert COOKIE in res.cookies
+
+
+@pytest.mark.parametrize("enabled, seeded", [(False, True), (True, False)])
+def test_demo_login_unavailable(api_client, settings, enabled, seeded):
+    settings.DEMO_LOGIN_ENABLED = enabled
+    if seeded:
+        UserFactory(email="demo@flowboard.local")
+    res = api_client.post(DEMO)
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "demo_unavailable"

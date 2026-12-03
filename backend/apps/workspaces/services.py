@@ -169,6 +169,10 @@ def remove_member(*, actor: User, workspace: Workspace, user_id: Any) -> None:
 
 
 @transaction.atomic
+def invitation_link(invitation: Invitation) -> str:
+    return f"{settings.FRONTEND_URL}/invitations/accept?token={invitation.token}"
+
+
 def invite(*, actor: User, workspace: Workspace, email: str, role: str) -> Invitation:
     """Invite an email address. Replaces any open invitation for the same address."""
     require_workspace(actor, workspace, "admin")
@@ -191,7 +195,7 @@ def invite(*, actor: User, workspace: Workspace, email: str, role: str) -> Invit
         {
             "inviter": actor.get_full_name(),
             "workspace": workspace.name,
-            "link": f"{settings.FRONTEND_URL}/invitations/accept?token={invitation.token}",
+            "link": invitation_link(invitation),
             "days": 7,
         },
     )
@@ -208,6 +212,15 @@ def invite(*, actor: User, workspace: Workspace, email: str, role: str) -> Invit
 
 
 @transaction.atomic
+def resend_invitation(*, actor: User, invitation: Invitation) -> Invitation:
+    """Send a pending invitation again, with a new link and a fresh 7 days."""
+    if invitation.accepted_at:
+        raise ServiceError("This invitation was already accepted.", code="already_accepted")
+    return invite(
+        actor=actor, workspace=invitation.workspace, email=invitation.email, role=invitation.role
+    )
+
+
 def revoke_invitation(*, actor: User, invitation: Invitation) -> None:
     require_workspace(actor, invitation.workspace, "admin")
     if invitation.accepted_at:

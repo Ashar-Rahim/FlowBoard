@@ -34,6 +34,7 @@ from .models import (
     Attachment,
     Card,
     CardDependency,
+    CardMirror,
     Checklist,
     ChecklistItem,
     Comment,
@@ -45,6 +46,7 @@ from .models import (
 from .selectors import card_summary, live_card_lookup, live_cards, live_lists, with_summary
 from .services import cards as card_services
 from .services import lists as list_services
+from .services import mirrors as mirror_services
 from .services import parts, uploads
 from .services import search as search_services
 from .services import time as time_services
@@ -385,6 +387,30 @@ class CardViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, BoardScopedV
         else:
             parts.watch_card(actor=request.user, card=card)
         return Response({"is_watching": request.method != "DELETE"})
+
+    @extend_schema(request=s.MirrorCreateSerializer, responses=s.MirrorSerializer(many=True))
+    @action(detail=True, methods=["get", "post"])
+    def mirrors(self, request: Request, pk=None) -> Response:
+        """Where this card is mirrored (boards you can view), or mirror it into a list."""
+        card = self.get_object()
+        if request.method == "POST":
+            mirror = mirror_services.create_mirror(
+                actor=request.user, card=card, **self.validated(s.MirrorCreateSerializer)
+            )
+            return Response(mirror_services.mirror_payload(mirror), status=status.HTTP_201_CREATED)
+        qs = CardMirror.objects.filter(card=card).select_related("card__board", "board")
+        visible = [m for m in qs if board_for(request.user, m.board_id)]
+        context = {"cards": {card.pk: card_summary(card.pk)}}
+        return Response(s.MirrorSerializer(visible, many=True, context=context).data)
+
+    @action(detail=True, methods=["delete"], url_path=f"mirrors/(?P<mirror_id>{UUID_RE})")
+    def mirror_detail(self, request: Request, pk=None, mirror_id=None) -> Response:
+        card = self.get_object()
+        mirror = get_or_404(
+            CardMirror.objects.select_related("card__board", "board"), card=card, pk=mirror_id
+        )
+        mirror_services.delete_mirror(actor=request.user, mirror=mirror)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(request=s.TimerStartSerializer, responses=s.TimeEntrySerializer)
     @action(detail=True, methods=["post"], url_path="timer/start")

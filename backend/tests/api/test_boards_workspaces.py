@@ -81,6 +81,8 @@ def test_invitation_flow(as_owner, workspace, mailoutbox, django_capture_on_comm
     assert res.status_code == 201
     assert "token" not in res.json()
     assert "/invitations/accept?token=" in mailoutbox[0].body
+    # The inviter gets the same link to share by hand; only the invitee's email can use it.
+    assert res.json()["link"] in mailoutbox[0].body
 
     invitee = UserFactory(email="new@example.com")
     token = workspace.invitations.get().token

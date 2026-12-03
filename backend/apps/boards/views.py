@@ -6,14 +6,16 @@ import django_filters
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.activity.selectors import feed, paginated_feed
 from apps.activity.serializers import ActivitySerializer
-from apps.cards.models import CustomFieldDef, List
-from apps.cards.selectors import board_cards
-from apps.cards.serializers import CardSerializer, ListSerializer
+from apps.cards.models import Card, CustomFieldDef, List
+from apps.cards.selectors import board_cards, with_summary
+from apps.cards.serializers import CardSerializer, ListSerializer, MirrorSerializer
+from apps.cards.services.mirrors import visible_mirrors
 from apps.realtime.broadcast import current_seq
 from apps.workspaces.models import Workspace
 from common.services import get_or_404
@@ -96,6 +98,15 @@ class BoardViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, BoardScoped
         fields = CustomFieldDef.objects.filter(board=board)  # 4
         lists = List.objects.filter(board=board, archived_at__isnull=True)  # 5
         cards = board_cards(board.pk)  # 6
+        mirrors = visible_mirrors(request.user, board.pk)
+        mirror_cards = (
+            {
+                c.pk: c
+                for c in with_summary(Card.objects.filter(pk__in=[m.card_id for m in mirrors]))
+            }
+            if mirrors
+            else {}
+        )
         return Response(
             {
                 "board": s.BoardSerializer(board).data,
@@ -104,6 +115,9 @@ class BoardViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, BoardScoped
                 "custom_fields": s.CustomFieldDefSerializer(fields, many=True).data,
                 "lists": ListSerializer(lists, many=True).data,
                 "cards": CardSerializer(cards, many=True).data,
+                "mirrors": MirrorSerializer(
+                    mirrors, many=True, context={"cards": mirror_cards}
+                ).data,
                 "seq": seq,
             }
         )
@@ -175,6 +189,21 @@ class BoardViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, BoardScoped
             services.unstar_board(actor=request.user, board=board)
         else:
             services.star_board(actor=request.user, board=board)
+        return Response(self._fresh(board))
+
+    @extend_schema(
+        request={"multipart/form-data": s.BoardBackgroundSerializer},
+        responses={200: s.BoardSerializer},
+    )
+    @action(detail=True, methods=["post", "delete"], parser_classes=[MultiPartParser, FormParser])
+    def background(self, request: Request, pk=None) -> Response:
+        """Upload (multipart `image`) or remove the board's background image."""
+        board = self.get_object()
+        if request.method == "DELETE":
+            services.remove_board_background(actor=request.user, board=board)
+        else:
+            data = self.validated(s.BoardBackgroundSerializer)
+            services.set_board_background(actor=request.user, board=board, upload=data["image"])
         return Response(self._fresh(board))
 
     @action(detail=True, methods=["post"])

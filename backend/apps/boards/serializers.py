@@ -8,9 +8,11 @@ from common.exceptions import register_conflict_renderer
 
 from .models import (
     Board,
+    BoardGradient,
     BoardMember,
     BoardRole,
     BoardVisibility,
+    CardAging,
     CommentPermission,
     InvitePermission,
     Label,
@@ -32,10 +34,13 @@ class BoardSerializer(serializers.ModelSerializer):
             "title",
             "description",
             "background_color",
+            "background_gradient",
             "background_image_url",
             "visibility",
             "comment_permission",
             "invite_permission",
+            "card_covers",
+            "card_aging",
             "is_template",
             "closed_at",
             "collection_id",
@@ -68,6 +73,9 @@ class BoardCreateSerializer(serializers.Serializer):
     background_color = serializers.CharField(
         max_length=7, required=False, validators=[hex_color_validator]
     )
+    background_gradient = serializers.ChoiceField(
+        choices=BoardGradient.choices, required=False, allow_blank=True
+    )
     collection_id = serializers.UUIDField(required=False, allow_null=True)
     is_template = serializers.BooleanField(required=False)
 
@@ -79,10 +87,15 @@ class BoardUpdateSerializer(serializers.Serializer):
     background_color = serializers.CharField(
         max_length=7, required=False, validators=[hex_color_validator]
     )
+    background_gradient = serializers.ChoiceField(
+        choices=BoardGradient.choices, required=False, allow_blank=True
+    )
     collection_id = serializers.UUIDField(required=False, allow_null=True)
     is_template = serializers.BooleanField(required=False)
     comment_permission = serializers.ChoiceField(choices=CommentPermission.choices, required=False)
     invite_permission = serializers.ChoiceField(choices=InvitePermission.choices, required=False)
+    card_covers = serializers.BooleanField(required=False)
+    card_aging = serializers.ChoiceField(choices=CardAging.choices, required=False)
     version = serializers.IntegerField(required=False, min_value=1)
 
 
@@ -90,6 +103,10 @@ class BoardCopySerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
     workspace_id = serializers.UUIDField(required=False)
     keep_cards = serializers.BooleanField(default=True)
+
+
+class BoardBackgroundSerializer(serializers.Serializer):
+    image = serializers.ImageField()
 
 
 class FromTemplateSerializer(serializers.Serializer):

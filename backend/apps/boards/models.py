@@ -67,6 +67,32 @@ class BoardCollection(TimeStampedModel):
         return self.name
 
 
+class BoardGradient(models.TextChoices):
+    """Preset gradient backgrounds. The colours live in the client; the server keeps the key."""
+
+    AURORA = "aurora", "Aurora"
+    SUNSET = "sunset", "Sunset"
+    OCEAN = "ocean", "Ocean"
+    FOREST = "forest", "Forest"
+    LAGOON = "lagoon", "Lagoon"
+    DUSK = "dusk", "Dusk"
+    PEACH = "peach", "Peach"
+    BERRY = "berry", "Berry"
+    MINT = "mint", "Mint"
+    EMBER = "ember", "Ember"
+    SKY = "sky", "Sky"
+    SLATE = "slate", "Slate"
+
+
+class CardAging(models.TextChoices):
+    """Cards nobody has touched for a while fade on the board (none = off)."""
+
+    NONE = "none"
+    WEEK = "week"
+    TWO_WEEKS = "two_weeks"
+    MONTH = "month"
+
+
 class Board(TimeStampedModel, VersionedModel, SoftDeleteModel):
     """A Kanban board. `closed_at` = archived (restorable); `deleted_at` = soft deleted."""
 
@@ -78,11 +104,15 @@ class Board(TimeStampedModel, VersionedModel, SoftDeleteModel):
     background_color = models.CharField(
         max_length=7, default="#0079bf", validators=[hex_color_validator]
     )
+    # What shows: the image if set, else the gradient if set, else the colour.
+    background_gradient = models.CharField(max_length=24, choices=BoardGradient, blank=True)
     background_image = models.ImageField(upload_to=UploadTo("board-backgrounds"), blank=True)
     visibility = models.CharField(
         max_length=16, choices=BoardVisibility, default=BoardVisibility.WORKSPACE
     )
     is_template = models.BooleanField(default=False)
+    card_covers = models.BooleanField(default=True, help_text="Show card covers on the board")
+    card_aging = models.CharField(max_length=10, choices=CardAging, default=CardAging.NONE)
     comment_permission = models.CharField(
         max_length=16, choices=CommentPermission, default=CommentPermission.MEMBERS
     )

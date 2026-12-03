@@ -18,6 +18,12 @@ SPEC_HELP = "See the README (Automation) for the available types and parameters.
 class _Base(serializers.ModelSerializer):
     created_by = UserSummarySerializer(read_only=True)
     board_id = serializers.UUIDField(read_only=True)
+    # Annotated by the list/detail views (`with_run_stats`); absent on objects built elsewhere.
+    run_count = serializers.IntegerField(read_only=True, default=0)
+    last_run_status = serializers.CharField(read_only=True, default=None, allow_null=True)
+    last_run_at = serializers.DateTimeField(
+        source="latest_run_at", read_only=True, default=None, allow_null=True
+    )
 
 
 class RuleSerializer(_Base):
@@ -26,6 +32,7 @@ class RuleSerializer(_Base):
         fields = [
             "id", "board_id", "name", "trigger", "conditions", "actions", "enabled",
             "created_by", "version", "created_at", "updated_at",
+            "run_count", "last_run_status", "last_run_at",
         ]  # fmt: skip
 
 
@@ -35,6 +42,7 @@ class ButtonSerializer(_Base):
         fields = [
             "id", "board_id", "scope", "name", "icon", "conditions", "actions", "enabled",
             "created_by", "version", "created_at", "updated_at",
+            "run_count", "last_run_status", "last_run_at",
         ]  # fmt: skip
 
 
@@ -43,7 +51,8 @@ class ScheduledCommandSerializer(_Base):
         model = ScheduledCommand
         fields = [
             "id", "board_id", "name", "cron", "timezone", "conditions", "actions", "enabled",
-            "last_run_at", "created_by", "version", "created_at", "updated_at",
+            "created_by", "version", "created_at", "updated_at",
+            "run_count", "last_run_status", "last_run_at",
         ]  # fmt: skip
 
 

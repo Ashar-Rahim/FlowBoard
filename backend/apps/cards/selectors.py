@@ -34,7 +34,7 @@ def _count(qs: QuerySet, ref: str) -> Coalesce:
 
 
 def with_summary(qs: QuerySet[Card]) -> QuerySet[Card]:
-    return qs.annotate(
+    return qs.select_related("cover_attachment").annotate(
         label_ids=ArraySubquery(
             CardLabel.objects.filter(card=OuterRef("pk")).order_by("created_at").values("label_id")
         ),

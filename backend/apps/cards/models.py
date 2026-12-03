@@ -117,6 +117,10 @@ class Card(TimeStampedModel, VersionedModel, SoftDeleteModel):
     )
 
     estimate_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # Subtasks: one level deep, on the same board (see services.cards._validate_parent).
+    parent = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="subtasks"
+    )
     # Set when the card enters a done list, cleared when it leaves one.
     completed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     archived_at = models.DateTimeField(null=True, blank=True)

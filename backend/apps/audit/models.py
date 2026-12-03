@@ -13,6 +13,10 @@ class AuditAction(models.TextChoices):
     LOGIN = "auth.login", "Signed in"
     LOGIN_FAILED = "auth.login_failed", "Failed sign-in"
     PASSWORD_CHANGED = "auth.password_changed", "Changed password"
+    EMAIL_CHANGED = "auth.email_changed", "Changed email address"
+    TWO_FACTOR_ENABLED = "auth.2fa_enabled", "Turned on two-factor authentication"
+    TWO_FACTOR_DISABLED = "auth.2fa_disabled", "Turned off two-factor authentication"
+    SESSION_REVOKED = "auth.session_revoked", "Signed out a session"
     SIGNED_OUT_EVERYWHERE = "auth.signed_out_everywhere", "Signed out everywhere"
     ROLE_CHANGED = "member.role_changed", "Changed a member's role"
     MEMBER_REMOVED = "member.removed", "Removed a member"
@@ -35,6 +39,10 @@ ACCOUNT_ACTIONS = (
     AuditAction.LOGIN,
     AuditAction.LOGIN_FAILED,
     AuditAction.PASSWORD_CHANGED,
+    AuditAction.EMAIL_CHANGED,
+    AuditAction.TWO_FACTOR_ENABLED,
+    AuditAction.TWO_FACTOR_DISABLED,
+    AuditAction.SESSION_REVOKED,
     AuditAction.SIGNED_OUT_EVERYWHERE,
 )
 
