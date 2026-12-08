@@ -3,6 +3,7 @@ import { api } from '@/api/client';
 import { boardKeys, type BoardListFilters } from '@/api/keys';
 import { boardQueryOptions } from '@/api/query-client';
 import type { Board, BoardFull, BoardGradientKey, BoardVisibility, Card, List, Page } from '@/api/types';
+import { completeStep } from '@/features/onboarding/store';
 
 export interface CreateBoardInput {
   workspace_id: string;
@@ -92,6 +93,7 @@ export function useCreateBoard() {
       return board;
     },
     onSuccess: (board) => {
+      completeStep('board');
       qc.setQueriesData<Board[]>({ queryKey: boardKeys.lists() }, (old) => (old ? [board, ...old] : old));
       void qc.invalidateQueries({ queryKey: boardKeys.lists() });
     },
@@ -120,6 +122,9 @@ export function useCreateCard() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: boardApi.createCard,
-    onSuccess: (card) => qc.invalidateQueries({ queryKey: boardKeys.full(card.board_id) }),
+    onSuccess: (card) => {
+      completeStep('card');
+      return qc.invalidateQueries({ queryKey: boardKeys.full(card.board_id) });
+    },
   });
 }

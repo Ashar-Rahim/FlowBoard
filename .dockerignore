@@ -1,0 +1,10 @@
+# Build context for deploy/nginx/Dockerfile (repo root). The backend has its own context.
+.git
+**/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+backend
+*.pdf
+.env
+.env.*

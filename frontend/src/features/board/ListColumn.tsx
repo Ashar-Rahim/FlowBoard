@@ -2,7 +2,7 @@ import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Archive, CheckCircle2, ChevronsLeftRight, Copy, Gauge, MoreHorizontal, MoveRight, Palette, Plus, X } from 'lucide-react';
+import { Archive, CheckCircle2, ChevronsLeftRight, Copy, Gauge, GripVertical, MoreHorizontal, MoveRight, Palette, Plus, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '@/api/client';
@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils';
 import { CardTile } from './CardTile';
 import { useLiveStore } from './live';
 import { archiveList, createCard, updateList } from './pending';
+import { clearComposeRequest, useBoardKeys } from './shortcuts';
 import { useBoardStore, useOrderedLists } from './store';
 
 export const listDndId = (id: string) => `list:${id}`;
@@ -48,7 +49,7 @@ interface ListColumnProps {
 
 export const ListColumn = memo(function ListColumn({ list, cardIds, isDimmed, dragHeight, canDragList }: ListColumnProps) {
   const canEdit = useBoardStore((s) => s.canEdit);
-  const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: listDndId(list.id),
     data: { type: 'list', listId: list.id },
     disabled: !canEdit || !canDragList,
@@ -58,6 +59,16 @@ export const ListColumn = memo(function ListColumn({ list, cardIds, isDimmed, dr
   const atLimit = !!list.wip_limit && cardIds.length === list.wip_limit;
   const stripe = isLabelColor(list.color) ? labelClasses[list.color].solid : null;
   const [composing, setComposing] = useState(false);
+  // Pointer drags start anywhere on the header; the keyboard one only from the grip.
+  const { onKeyDown, ...pointerListeners } = listeners ?? {};
+  const keyListeners = onKeyDown ? { onKeyDown: onKeyDown as React.KeyboardEventHandler } : {};
+  const composeRequested = useBoardKeys((s) => s.composeList === list.id);
+  useEffect(() => {
+    if (!composeRequested) return;
+    clearComposeRequest();
+    if (list.is_collapsed) void updateList(list.id, { is_collapsed: false });
+    setComposing(true);
+  }, [composeRequested, list.id, list.is_collapsed]);
 
   if (list.is_collapsed) {
     return (
@@ -88,7 +99,23 @@ export const ListColumn = memo(function ListColumn({ list, cardIds, isDimmed, dr
     >
       <section className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-lg bg-surface-sunken/95 shadow-sm backdrop-blur">
         {stripe && <div className={cn('h-1 shrink-0', stripe)} aria-hidden />}
-        <header className="flex items-center gap-1 px-2 pb-1 pt-2" {...(canEdit && canDragList ? { ...attributes, ...listeners } : {})} tabIndex={-1}>
+        {/* Mouse/touch drag from anywhere on the header; the grip is the keyboard handle (Space picks the list up). */}
+        <header
+          className="group/lh flex items-center gap-1 px-2 pb-1 pt-2"
+          {...(canEdit && canDragList ? pointerListeners : {})}
+        >
+          {canEdit && canDragList && (
+            <button
+              type="button"
+              ref={setActivatorNodeRef}
+              {...attributes}
+              {...keyListeners}
+              aria-label={`Move list ${list.title}`}
+              className="-ml-1 grid h-7 w-4 shrink-0 cursor-grab place-items-center rounded-sm text-muted opacity-0 transition-opacity duration-fast hover:text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/lh:opacity-100 [@media(hover:none)]:hidden"
+            >
+              <GripVertical className="size-4" aria-hidden />
+            </button>
+          )}
           <h2 className="min-w-0 flex-1 text-base font-semibold text-primary">
             <InlineEdit value={list.title} label="List title" disabled={!canEdit} onSave={(title) => void updateList(list.id, { title })} maxLength={200} className="w-full" />
           </h2>
@@ -178,6 +205,8 @@ export const SortableCard = memo(function SortableCard({ id, listId, dimmed, dra
     id,
     data: { type: 'card', containerId: listId },
     disabled: !canEdit || temp,
+    // Not role=button: the tile holds a link and a quick-edit button, and widgets can't nest.
+    attributes: { role: 'group', roleDescription: 'draggable card' },
   });
   if (!card) return null;
   const style: CSSProperties = { transform: CSS.Translate.toString(transform), transition };

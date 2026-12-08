@@ -68,3 +68,13 @@ export const searchKeys = {
   cards: (q: string, workspace?: string) => [...searchKeys.all, 'cards', { q, workspace }] as const,
   saved: (workspace: string) => [...searchKeys.all, 'saved', workspace] as const,
 };
+
+export const adminKeys = {
+  all: (workspaceId: string) => ['admin', workspaceId] as const,
+  members: (workspaceId: string, params: Record<string, unknown> = {}) => [...adminKeys.all(workspaceId), 'members', params] as const,
+  settings: (workspaceId: string) => [...adminKeys.all(workspaceId), 'settings'] as const,
+  publicBoards: (workspaceId: string) => [...adminKeys.all(workspaceId), 'public-boards'] as const,
+  audit: (workspaceId: string, params: Record<string, unknown> = {}) => [...adminKeys.all(workspaceId), 'audit', params] as const,
+  insights: (workspaceId: string, weeks: number) => [...adminKeys.all(workspaceId), 'insights', weeks] as const,
+  exports: (workspaceId: string) => [...adminKeys.all(workspaceId), 'exports'] as const,
+};

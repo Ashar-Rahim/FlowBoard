@@ -1,8 +1,12 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { LogoMark } from '@/components/brand/logo';
 import { bootstrapSession } from '@/features/auth/api';
 import { useAuthStore } from '@/stores/auth';
+
+/** Also called from main.tsx, so the chunk downloads while the route chunks and the session check do. */
+export const loadLanding = () => import('@/features/landing/LandingPage');
+const LandingPage = lazy(() => loadLanding().then((m) => ({ default: m.LandingPage })));
 
 /** Shown for the moment it takes to exchange the refresh cookie on page load. */
 export function SplashScreen() {
@@ -32,12 +36,23 @@ export function safeNext(next: string | null | undefined, fallback = '/'): strin
   return next;
 }
 
-/** Routes for signed-in users. Others go to /login?next=<where they wanted to go>. */
+/** Routes for signed-in users. Others go to /login?next=<where they wanted to go> (or see the landing page at /). */
 export function RequireAuth() {
   const status = useSessionStatus();
   const location = useLocation();
+  // At / most first-time visitors are signed out: fetch the landing page alongside the session check.
+  useEffect(() => {
+    if (status === 'unknown' && location.pathname === '/') void loadLanding();
+  }, [status, location.pathname]);
   if (status === 'unknown') return <SplashScreen />;
   if (status === 'anonymous') {
+    // Signed-out visitors to the root see the marketing page, not a login wall.
+    if (location.pathname === '/')
+      return (
+        <Suspense fallback={<SplashScreen />}>
+          <LandingPage />
+        </Suspense>
+      );
     const next = location.pathname + location.search + location.hash;
     const to = next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`;
     return <Navigate to={to} replace />;
@@ -49,7 +64,8 @@ export function RequireAuth() {
 export function GuestOnly() {
   const status = useSessionStatus();
   const [params] = useSearchParams();
-  if (status === 'unknown') return <SplashScreen />;
+  // While the refresh cookie is checked, show the form already (fast first paint, no
+  // splash-then-form layout shift); a signed-in visitor is sent on once it resolves.
   if (status === 'authenticated') return <Navigate to={safeNext(params.get('next'))} replace />;
   return <Outlet />;
 }

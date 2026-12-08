@@ -31,7 +31,7 @@ export default {
     container: { center: true, padding: '1.5rem' },
     extend: {
       fontFamily: {
-        sans: ['"Inter Variable"', 'Inter', ...defaultTheme.fontFamily.sans],
+        sans: ['"Inter Variable"', 'Inter', '"Inter Fallback"', ...defaultTheme.fontFamily.sans],
       },
       fontSize: {
         '2xs': ['11px', { lineHeight: '16px' }],
@@ -118,6 +118,12 @@ export default {
         'card-flash': {
           '0%, 30%': { backgroundColor: 'rgb(var(--brand-100))' },
           '100%': { backgroundColor: 'rgb(var(--surface))' },
+        },
+        // Landing page hero: a card travels from Doing to Done and back.
+        'landing-move': {
+          '0%, 15%': { transform: 'translateX(0)' },
+          '45%, 75%': { transform: 'translateX(calc(100% + 0.75rem))' },
+          '100%': { transform: 'translateX(0)' },
         },
         'badge-pulse': {
           '0%': { boxShadow: '0 0 0 0 rgb(var(--danger) / 0.55)' },

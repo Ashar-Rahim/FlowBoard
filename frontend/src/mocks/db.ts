@@ -8,6 +8,7 @@
 import { resetAutomation } from './automation-handlers';
 import { resetBoardAdmin } from './board-admin-handlers';
 import { resetAccount } from './account-handlers';
+import { resetAdmin } from './admin-handlers';
 import type { Activity, Attachment, Board, BoardGradientKey, Card, Checklist, Collection, Comment, CustomFieldDef, Dependency, Invitation, Label, List, Membership, Mirror, Notification, TimeEntry, User, Workspace } from '@/api/types';
 
 import { between } from '@/lib/positions';
@@ -300,6 +301,7 @@ export function resetDb() {
   resetAutomation();
   resetBoardAdmin();
   resetAccount();
+  resetAdmin();
 }
 
 /** Replace the data (tests: an empty workspace, 20 boards, …). */

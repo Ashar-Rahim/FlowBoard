@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
 import { useMyTasks } from './api';
 import { isDone } from './task-utils';
+import { hideCalendarIcons } from '@/lib/calendar-a11y';
 
 const DEFAULT_BLOCK = 60; // minutes, when a card has no estimate
 
@@ -125,6 +126,7 @@ export function PlannerPage() {
         </aside>
         <div className="fc-flow min-w-0 flex-1 rounded-lg border border-border bg-surface p-3">
           <FullCalendar
+            viewDidMount={hideCalendarIcons}
             plugins={[timeGridPlugin, interactionPlugin]}
             initialView="timeGridWeek"
             headerToolbar={{ left: 'prev,next today', center: 'title', right: '' }}

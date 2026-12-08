@@ -50,6 +50,7 @@ export const Avatar = forwardRef<ElementRef<typeof AvatarPrimitive.Root>, Avatar
       </AvatarPrimitive.Root>
       {status && (
         <span
+          role="img"
           aria-label={status}
           className={cn(
             'absolute bottom-0 right-0 size-2.5 rounded-full ring-2 ring-surface',

@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui';
 import { workspaceApi } from './api';
 import { useCurrentWorkspace } from './use-current-workspace';
+import { completeStep } from '@/features/onboarding/store';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLES: { value: WorkspaceRole; label: string; hint: string }[] = [
@@ -188,6 +189,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
       setFailed(bad);
       setEmails(bad.map((b) => b.email));
       if (ok.length) {
+        completeStep('invite');
         toast.success(ok.length === 1 ? `Invitation sent to ${ok[0]!.email}` : `${ok.length} invitations sent`);
         void qc.invalidateQueries({ queryKey: workspaceKeys.invitations(workspace!.id) });
       }

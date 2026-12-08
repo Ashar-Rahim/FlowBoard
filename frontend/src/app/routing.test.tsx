@@ -11,11 +11,27 @@ describe('routing', () => {
   });
 
   it('redirects every protected route', async () => {
-    for (const path of ['/', '/settings/profile', '/b/123/c/456', '/w/acme-product/admin/members']) {
+    for (const path of ['/settings/profile', '/b/123/c/456', '/w/acme-product/admin/members']) {
       const { router, unmount } = renderApp(path);
       await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
       unmount();
     }
+  });
+
+  it('shows signed-out visitors the landing page at /, and the demo signs them in', async () => {
+    const { user, router } = renderApp('/');
+    expect(await screen.findByRole('heading', { level: 1, name: /whole team edits/ })).toBeInTheDocument();
+    expect(screen.getByRole('table')).toHaveTextContent('Trello Premium');
+    await user.click(screen.getAllByRole('button', { name: /Try the live demo/ })[0]!);
+    expect(await screen.findByRole('heading', { level: 1, name: /Good (morning|afternoon|evening)|Working late/ })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/');
+  });
+
+  it('sends an already signed-in visitor on from /login once the session is known', async () => {
+    await signIn();
+    const { router } = renderApp('/login?next=%2Fmy-tasks');
+    expect(await screen.findByRole('heading', { name: 'My tasks' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/my-tasks');
   });
 
   it('after signing in, returns to the page that was asked for', async () => {

@@ -15,6 +15,8 @@ export interface UserPreferences {
   theme?: 'light' | 'dark' | 'system';
   density?: 'comfortable' | 'compact';
   reduce_motion?: boolean;
+  /** Label swatches get a pattern too, so colour is never the only cue. */
+  label_patterns?: boolean;
 }
 export type User = Omit<Read<S['Me']>, 'preferences'> & { preferences: UserPreferences };
 export type UserSummary = Read<S['UserSummary']>;
@@ -139,3 +141,26 @@ export interface BoardFull {
   seq: number;
 }
 export type SavedSearch = Read<S['SavedSearch']>;
+
+// ---- workspace admin console ----
+
+export type AdminMember = Read<S['AdminMember']>;
+export type AuditEntry = Read<S['AuditLog']>;
+export type DataExport = Read<S['DataExport']>;
+export type PublicBoardRow = Read<S['PublicBoard']>;
+export type Insights = Read<S['Insights']>;
+export type PublicBoardPolicy = 'admins' | 'members' | 'nobody';
+export type WorkspaceIntegration = 'outgoing_webhooks' | 'incoming_webhooks' | 'ai';
+/** GET/PATCH /workspaces/{id}/settings/ (the schema types the lists as `unknown`). */
+export interface WorkspacePolicies {
+  workspace_id: string;
+  allowed_email_domains: string[];
+  public_boards: PublicBoardPolicy;
+  attachments_enabled: boolean;
+  attachment_max_bytes: number | null;
+  attachment_allowed_types: string[];
+  integrations: WorkspaceIntegration[];
+  server_max_attachment_bytes: number;
+  updated_at: string;
+  updated_by_id: string | null;
+}

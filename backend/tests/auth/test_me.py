@@ -65,6 +65,16 @@ def test_patch_me_rejects_invalid_timezone(auth_client):
     assert "timezone" in res.json()["error"]["fields"]
 
 
+def test_patch_me_saves_label_patterns_preference(auth_client, user):
+    res = auth_client.patch(ME, {"preferences": {"label_patterns": True}}, format="json")
+    assert res.status_code == 200
+    user.refresh_from_db()
+    assert user.preferences["label_patterns"] is True
+
+    res = auth_client.patch(ME, {"preferences": {"label_patterns": "stripes"}}, format="json")
+    assert res.status_code == 400
+
+
 def test_upload_avatar_replaces_and_deletes_old_file(
     auth_client, user, django_capture_on_commit_callbacks
 ):

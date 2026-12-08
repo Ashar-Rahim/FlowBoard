@@ -171,6 +171,11 @@ CELERY_BEAT_SCHEDULE: dict = {
         "task": "apps.transfer.tasks.purge_exports",
         "schedule": crontab(hour=4, minute=10),
     },
+    # No-op unless DEMO_LOGIN_ENABLED and DEMO_RESET_NIGHTLY.
+    "accounts-reset-demo": {
+        "task": "apps.accounts.tasks.reset_demo",
+        "schedule": crontab(hour=3, minute=30),
+    },
 }
 
 # ------------------------------------------------------------------ notifications
@@ -268,6 +273,8 @@ AVATAR_MAX_BYTES = env.int("AVATAR_MAX_BYTES", default=5 * 1024 * 1024)
 BOARD_BACKGROUND_MAX_BYTES = env.int("BOARD_BACKGROUND_MAX_BYTES", default=10 * 1024 * 1024)
 # "Try the demo" on the login page signs in as this seeded user (`make seed`).
 DEMO_LOGIN_ENABLED = env.bool("DEMO_LOGIN_ENABLED", default=DEBUG)
+# Reseed the demo workspace every night at 03:30 UTC (public demos).
+DEMO_RESET_NIGHTLY = env.bool("DEMO_RESET_NIGHTLY", default=False)
 DEMO_USER_EMAIL = env("DEMO_USER_EMAIL", default="demo@flowboard.local")
 ATTACHMENT_MAX_BYTES = env.int("ATTACHMENT_MAX_BYTES", default=25 * 1024 * 1024)
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024

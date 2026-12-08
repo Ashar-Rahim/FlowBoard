@@ -4,6 +4,7 @@ import { boardKeys } from '@/api/keys';
 import type { components } from '@/api/schema';
 import { useBoardStore } from '@/features/board/store';
 import type { Part } from './spec';
+import { completeStep } from '@/features/onboarding/store';
 
 type S = components['schemas'];
 type Read<T> = { -readonly [K in keyof T]-?: T[K] };
@@ -47,7 +48,10 @@ export function useAutomationActions(kind: AutomationKind) {
   const save = useMutation({
     mutationFn: ({ id, body }: { id?: string; body: Record<string, unknown> }) =>
       id ? api.patch(`/boards/${boardId}/${kind}/${id}/`, body) : api.post(`/boards/${boardId}/${kind}/`, body),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      completeStep('rule');
+      return invalidate();
+    },
   });
   const toggle = useMutation({
     mutationFn: (item: { id: string; enabled: boolean; version: number }) =>

@@ -17,6 +17,7 @@ import { useBoardStore } from '@/features/board/store';
 import { isLabelColor } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { useOpenCard, useVisibleCards } from './shared';
+import { hideCalendarIcons } from '@/lib/calendar-a11y';
 
 /** Event colour: the card's first label, as a CSS variable pair (works in both themes). */
 export function labelVars(color: string | undefined) {
@@ -139,6 +140,7 @@ export function CalendarView() {
     <div className="flex h-full gap-3">
       <div className="fc-flow min-w-0 flex-1 overflow-hidden rounded-lg border border-border bg-surface p-3 shadow-sm">
         <FullCalendar
+          viewDidMount={hideCalendarIcons}
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
           initialView="dayGridMonth"
           headerToolbar={{ left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek' }}

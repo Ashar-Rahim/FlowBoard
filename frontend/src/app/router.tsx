@@ -1,6 +1,7 @@
-import type { ComponentType } from 'react';
+import { lazy, Suspense, type ComponentType } from 'react';
 import { createBrowserRouter, Outlet, ScrollRestoration, useNavigation, type RouteObject } from 'react-router-dom';
-import { GuestOnly, RequireAuth } from './guards';
+import { Skeleton } from '@/components/ui/skeleton';
+import { GuestOnly, RequireAuth, SplashScreen } from './guards';
 import { NotFoundPage } from './NotFoundPage';
 import { RouteErrorPage } from './RouteErrorPage';
 
@@ -32,8 +33,31 @@ const page =
   <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
   async () => ({ Component: (await load())[name] });
 
+// The shell and home page load with React.lazy instead of route `lazy`: the router waits for
+// a matched route's `lazy` before its first render, and at / most first visits are signed
+// out and only need the landing page. These start loading once RequireAuth lets them render.
+const AppShell = lazy(() => import('@/features/shell/AppShell').then((m) => ({ default: m.AppShell })));
+const HomePage = lazy(() => import('@/features/home/HomePage').then((m) => ({ default: m.HomePage })));
+
+function HomeFallback() {
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-6" role="status" aria-label="Loading">
+      <Skeleton className="h-8 w-64" />
+      <Skeleton className="h-40" />
+      <Skeleton className="h-64" />
+    </div>
+  );
+}
+
 const appRoutes: RouteObject[] = [
-  { index: true, lazy: page(() => import('@/features/home/HomePage'), 'HomePage') },
+  {
+    index: true,
+    element: (
+      <Suspense fallback={<HomeFallback />}>
+        <HomePage />
+      </Suspense>
+    ),
+  },
   { path: 'my-tasks', lazy: page(() => import('@/features/tasks/MyTasksPage'), 'MyTasksPage') },
   { path: 'planner', lazy: page(() => import('@/features/tasks/PlannerPage'), 'PlannerPage') },
   { path: 'w/:workspaceSlug', lazy: page(() => import('@/features/workspaces/WorkspacePage'), 'WorkspacePage') },
@@ -87,7 +111,11 @@ export const routes: RouteObject[] = [
         element: <RequireAuth />,
         children: [
           {
-            lazy: page(() => import('@/features/shell/AppShell'), 'AppShell'),
+            element: (
+              <Suspense fallback={<SplashScreen />}>
+                <AppShell />
+              </Suspense>
+            ),
             errorElement: <RouteErrorPage />,
             children: appRoutes,
           },

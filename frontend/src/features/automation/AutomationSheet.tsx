@@ -137,14 +137,14 @@ export function AutomationSheet({ open, onClose, initialTab = 'rules' }: { open:
               <Tabs value={tab} onValueChange={(v) => setTab(v as AutomationTab)}>
                 <TabsList className="flex w-full justify-start overflow-x-auto" aria-label="Automation sections">
                   {TABS.map((t) => (
-                    <TabsTrigger key={t.value} value={t.value} className="gap-1.5">
+                    <TabsTrigger key={t.value} value={t.value} className="gap-1.5" aria-controls="automation-panel">
                       <t.icon className="size-4" aria-hidden /> {t.label}
                     </TabsTrigger>
                   ))}
                 </TabsList>
               </Tabs>
             </div>
-            <SheetBody className="py-5">
+            <SheetBody className="py-5" id="automation-panel" role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
               {tab === 'log' ? (
                 <RunLog active={open && tab === 'log'} />
               ) : (

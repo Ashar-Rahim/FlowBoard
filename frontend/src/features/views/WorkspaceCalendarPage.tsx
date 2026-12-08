@@ -16,6 +16,7 @@ import { Page, PageHeader } from '@/components/layout/page';
 import { toast } from '@/components/ui/sonner';
 import { useWorkspaceBySlug } from '@/features/workspaces/api';
 import { cn } from '@/lib/utils';
+import { hideCalendarIcons } from '@/lib/calendar-a11y';
 
 /** /w/:slug/calendar — due dates across every board in the workspace, coloured by board. */
 export function WorkspaceCalendarPage() {
@@ -68,6 +69,7 @@ export function WorkspaceCalendarPage() {
       )}
       <div className={cn('fc-flow h-[calc(100dvh-14rem)] min-h-[480px] rounded-lg border border-border bg-surface p-3', cards.isFetching && 'opacity-90')}>
         <FullCalendar
+          viewDidMount={hideCalendarIcons}
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
           initialView="dayGridMonth"
           headerToolbar={{ left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek' }}

@@ -129,6 +129,9 @@ export function AppearanceSection() {
       <SettingRow label="Reduce motion" description="Turn off animations, even if your system allows them." htmlFor="reduce-motion">
         <Switch id="reduce-motion" checked={!!prefs.reduce_motion} onCheckedChange={(v) => save({ reduce_motion: v })} />
       </SettingRow>
+      <SettingRow label="Label patterns" description="Add a stripe or dot pattern to each label colour, so you can tell them apart without colour." htmlFor="label-patterns">
+        <Switch id="label-patterns" checked={!!prefs.label_patterns} onCheckedChange={(v) => save({ label_patterns: v })} />
+      </SettingRow>
     </SettingsCard>
   );
 }

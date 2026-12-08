@@ -31,6 +31,7 @@ import { matchesFilter, useBoardFilter } from './filters';
 import { throttle, useLiveStore } from './live';
 import { listDndId, ListColumn } from './ListColumn';
 import { createList, moveCard, moveList, updateCard } from './pending';
+import { useBoardShortcuts } from './shortcuts';
 import { SwimlaneGrid, laneOf, lanesFor, cellId, parseCellId } from './Swimlanes';
 import { useBoardStore, useOrderedLists, type BoardState } from './store';
 
@@ -64,6 +65,7 @@ export function BoardCanvas() {
   const lanes = useUiStore((s) => s.swimlanes[boardId] ?? 'none');
   const { filter, count: filterCount } = useBoardFilter();
   const send = useLiveStore((s) => s.send);
+  useBoardShortcuts();
 
   const [dragOrder, setDragOrder] = useState<Containers | null>(null);
   const [active, setActive] = useState<{ id: string; type: 'card' | 'list'; height: number } | null>(null);

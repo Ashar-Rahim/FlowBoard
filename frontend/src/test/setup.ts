@@ -32,8 +32,33 @@ window.ResizeObserver ??= ResizeObserverStub;
 // Radix pointer-capture and scroll APIs, missing in jsdom.
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 window.scrollTo = () => {};
+
+// jsdom's Blob has no text()/arrayBuffer()/stream(), so Node's fetch uploads it empty.
+const readBlob = (b: Blob) =>
+  new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(b);
+  });
+Blob.prototype.arrayBuffer ??= function (this: Blob) {
+  return readBlob(this);
+};
+Blob.prototype.text ??= async function (this: Blob) {
+  return new TextDecoder().decode(await readBlob(this));
+};
+Blob.prototype.stream ??= function (this: Blob) {
+  const bytes = readBlob(this);
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(new Uint8Array(await bytes));
+      controller.close();
+    },
+  });
+} as Blob['stream'];
 
 // Lazy route chunks (editor, dnd) can take a while to transform when workers run in parallel.
 configure({ asyncUtilTimeout: 5000 });

@@ -102,7 +102,8 @@ class User(AbstractUser):
     # Last authenticated API request (updated at most every few minutes).
     last_active_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # UI preferences that follow the person between devices: {"theme": "light|dark|system",
-    # "density": "comfortable|compact"}. Validated in services.update_profile.
+    # "density": "comfortable|compact", "reduce_motion": bool, "label_patterns": bool}.
+    # Validated in services.update_profile.
     preferences = models.JSONField(default=dict, blank=True)
 
     USERNAME_FIELD = "email"

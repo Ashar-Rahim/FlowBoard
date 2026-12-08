@@ -4,6 +4,7 @@
  */
 import { delay, http, HttpResponse, ws, type DefaultBodyType, type PathParams, type StrictRequest } from 'msw';
 import { accountHandlers } from './account-handlers';
+import { adminHandlers } from './admin-handlers';
 import type { Board, DatedCard, Membership, Notification, User } from '@/api/types';
 import { findShareLink } from './board-admin-handlers';
 import { boardDetailHandlers, boardSocketHandlers } from './board-handlers';
@@ -171,7 +172,9 @@ const workspaceHandlers = [
     `${API}/workspaces/`,
     authed(({ user }) => {
       const mine = myWorkspaceIds(user.id);
-      return HttpResponse.json(page(db.workspaces.filter((w) => mine.has(w.id))));
+      // my_role is per person, like the real API.
+      const role = (id: string) => db.memberships.find((m) => m.workspace_id === id && m.user.id === user.id)?.role ?? null;
+      return HttpResponse.json(page(db.workspaces.filter((w) => mine.has(w.id)).map((w) => ({ ...w, my_role: role(w.id) }))));
     }),
   ),
   http.post(
@@ -460,5 +463,8 @@ const detailHandlers = boardDetailHandlers({ API, authed: authed as never, error
 
 const settingsHandlers = accountHandlers({ API, authed: authed as never, error, body, publicUser, issue });
 
-export const handlers = [...authHandlers, ...settingsHandlers, ...workspaceHandlers, ...boardHandlers, ...detailHandlers, ...miscHandlers];
+const workspaceAdminHandlers = adminHandlers({ API, authed: authed as never, error, body, page, visibleBoards, dated });
+
+// Admin first: its specific routes (…/members/:id/deactivate/) must win over broader ones.
+export const handlers = [...authHandlers, ...settingsHandlers, ...workspaceAdminHandlers, ...workspaceHandlers, ...boardHandlers, ...detailHandlers, ...miscHandlers];
 export const browserHandlers = [...handlers, ...socketHandlers, ...boardSocketHandlers];

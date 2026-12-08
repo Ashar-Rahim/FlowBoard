@@ -118,4 +118,57 @@ describe('card modal', () => {
     expect(await within(dialog).findByText(/Adding/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /👀 1, including you/ })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('picks a list up with the keyboard from its grip handle (Esc puts it back)', async () => {
+    const { user } = await openBoard();
+    const grip = screen.getByRole('button', { name: 'Move list To do' });
+    grip.focus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(grip).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(document.body.textContent).toMatch(/List is over position 1\./));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(grip).not.toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  describe('keyboard shortcuts', () => {
+    const tile = (title: string) => screen.getByText(title).closest('[data-card-id]') as HTMLElement;
+
+    it('c archives the hovered card, and Undo brings it back', async () => {
+      const { user } = await openBoard();
+      const title = 'Command palette search ranking';
+      const id = tile(title).dataset.cardId!;
+      await user.hover(tile(title));
+      await user.keyboard('c');
+      await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+      await waitFor(() => expect(db.cards.find((c) => c.id === id)?.archived_at).toBeTruthy());
+      await user.click(await screen.findByRole('button', { name: 'Undo' }));
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      await waitFor(() => expect(db.cards.find((c) => c.id === id)?.archived_at).toBeNull());
+    });
+
+    it('n opens the composer in the hovered list, f opens the filter', async () => {
+      const { user } = await openBoard();
+      await user.hover(within(column('Backlog')).getAllByRole('heading')[0]!);
+      await user.keyboard('n');
+      expect(await within(column('Backlog')).findByRole('textbox', { name: /card title/i })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await user.click(document.body);
+      await user.keyboard('f');
+      expect(await screen.findByRole('textbox', { name: 'Keyword' })).toBeInTheDocument();
+    });
+
+    it('l opens the hovered card’s labels, space joins it', async () => {
+      const { user } = await openBoard();
+      const title = 'Command palette search ranking';
+      const id = tile(title).dataset.cardId!;
+      const before = db.cards.find((c) => c.id === id)!.member_ids.length;
+      await user.hover(tile(title));
+      await user.keyboard(' ');
+      await waitFor(() => expect(db.cards.find((c) => c.id === id)!.member_ids.length).not.toBe(before));
+      await user.keyboard('l');
+      const popover = await screen.findByRole('dialog', { name: `Quick edit ${title}` });
+      expect(within(popover).getByRole('button', { name: '← Back' })).toBeInTheDocument();
+    });
+  });
 });
+

@@ -98,19 +98,21 @@ export function NotificationsPopover() {
         <div className="px-4 pb-2">
           <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
             <TabsList className="w-full">
-              <TabsTrigger value="all" className="flex-1">
+              <TabsTrigger value="all" className="flex-1" aria-controls="notifications-panel">
                 All
               </TabsTrigger>
-              <TabsTrigger value="unread" className="flex-1">
+              <TabsTrigger value="unread" className="flex-1" aria-controls="notifications-panel">
                 Unread{unread ? ` (${unread > 99 ? '99+' : unread})` : ''}
               </TabsTrigger>
-              <TabsTrigger value="mentions" className="flex-1">
+              <TabsTrigger value="mentions" className="flex-1" aria-controls="notifications-panel">
                 Mentions
               </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
-        {open && <NotificationList tab={tab} onNavigate={() => setOpen(false)} />}
+        <div id="notifications-panel" role="tabpanel" aria-label={`${tab === 'all' ? 'All' : tab === 'unread' ? 'Unread' : 'Mentions'} notifications`}>
+          {open && <NotificationList tab={tab} onNavigate={() => setOpen(false)} />}
+        </div>
       </PopoverContent>
     </Popover>
   );

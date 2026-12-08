@@ -129,7 +129,6 @@ describe('settings', { timeout: 30_000 }, () => {
     const trello = { name: 'From Trello', prefs: {}, lists: [{ id: 'l1', name: 'Todo' }], cards: [] };
     await app.user.upload(input, new File([JSON.stringify(trello)], 'board.json', { type: 'application/json' }));
     await app.user.click(screen.getByRole('button', { name: 'Import board' }));
-    await new Promise((r) => setTimeout(r, 300)); console.log('DBG', document.body.querySelector('[role=alert]')?.textContent);
     await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/b\/[\w-]+\/from-trello$/));
   });
 });

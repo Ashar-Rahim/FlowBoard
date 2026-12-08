@@ -53,13 +53,13 @@ export function MyTasksPage() {
       <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)} className="mb-4">
         <TabsList className="max-w-full overflow-x-auto">
           {FILTERS.map((f) => (
-            <TabsTrigger key={f.value} value={f.value}>
+            <TabsTrigger key={f.value} value={f.value} aria-controls="my-tasks-results">
               {f.label}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
-      <div className="rounded-lg border border-border bg-surface p-1.5 shadow-sm">
+      <div id="my-tasks-results" role="tabpanel" aria-label="Tasks" className="rounded-lg border border-border bg-surface p-1.5 shadow-sm">
         {isPending ? (
           <div className="flex flex-col gap-1 p-1">
             {[0, 1, 2, 3].map((i) => (

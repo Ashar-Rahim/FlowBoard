@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useBoards } from '@/features/boards/api';
+import { OnboardingChecklist } from '@/features/onboarding/Checklist';
 import { BoardGrid, BoardTile } from '@/features/boards/BoardTile';
 import { useMyTasks } from '@/features/tasks/api';
 import { taskStats } from '@/features/tasks/task-utils';
@@ -53,6 +54,7 @@ export function HomePage() {
         </div>
       ) : (
         <div className="flex flex-col gap-10">
+          <OnboardingChecklist />
           <TasksOverview />
           <RecentBoards />
           <StarredBoards />

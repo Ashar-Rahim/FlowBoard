@@ -16,6 +16,7 @@ import { api, newRequestId } from '@/api/client';
 import { errorMessage, isApiError } from '@/api/errors';
 import type { Card, List } from '@/api/types';
 import { toast } from '@/components/ui/sonner';
+import { completeStep } from '@/features/onboarding/store';
 import { between } from '@/lib/positions';
 import * as store from './store';
 
@@ -31,6 +32,10 @@ interface Op {
   /** Not yet sent (queued moves): its neighbours aren't on the server yet. */
   queued?: boolean;
 }
+
+/** How long the Undo action stays on an archive toast. */
+export const UNDO_MS = 5000;
+const truncate = (t: string) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
 
 const ops = new Map<string, Op>();
 /** Request ids that finished recently; their socket echo may still arrive. */
@@ -220,6 +225,22 @@ export async function archiveCard(cardId: string) {
   try {
     await api.post(`/cards/${cardId}/archive/`, { version: card.version }, { requestId: op.requestId });
     finish(op);
+    toast.success(`Archived “${truncate(card.title)}”.`, {
+      duration: UNDO_MS,
+      action: {
+        label: 'Undo',
+        onClick: () =>
+          void (async () => {
+            try {
+              const restored = await api.post<Card>(`/archive/cards/${cardId}/restore/`);
+              store.upsertCard(restored ?? card);
+              store.moveCardLocal(cardId, card.list_id, index);
+            } catch (e) {
+              toast.error(errorMessage(e, 'Couldn’t restore the card. Find it under Board menu → Archived items.'));
+            }
+          })(),
+      },
+    });
   } catch (error) {
     finish(op);
     store.upsertCard(card);
@@ -277,6 +298,7 @@ export async function createCard(listId: string, title: string, extra: Partial<C
   const op = begin({ cardId: tempId, lists: [listId], replay: () => {} });
   try {
     const saved = await api.post<Card>('/cards/', { list_id: listId, title, ...pick(extra) }, { requestId: op.requestId });
+    completeStep('card');
     // Swap the temporary card for the real one, in the same slot.
     store.useBoardStore.setState((st) => {
       const { [tempId]: _t, ...cards } = st.cards;
@@ -384,6 +406,22 @@ export async function archiveList(listId: string) {
   try {
     await api.post(`/lists/${listId}/archive/`, { version: list.version }, { requestId: op.requestId });
     finish(op);
+    toast.success(`Archived “${truncate(list.title)}”.`, {
+      duration: UNDO_MS,
+      action: {
+        label: 'Undo',
+        onClick: () =>
+          void (async () => {
+            try {
+              const restored = await api.post<List>(`/archive/lists/${listId}/restore/`);
+              store.upsertList(restored ?? snapshot.list);
+              snapshot.cards.forEach((c) => store.upsertCard(c));
+            } catch (e) {
+              toast.error(errorMessage(e, 'Couldn’t restore the list. Find it under Board menu → Archived items.'));
+            }
+          })(),
+      },
+    });
   } catch (error) {
     finish(op);
     store.upsertList(snapshot.list);

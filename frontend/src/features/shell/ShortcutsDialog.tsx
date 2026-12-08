@@ -3,7 +3,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { modKey } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui';
 
-/** Every shortcut listed here is wired up in useGlobalShortcuts. */
+/** Every shortcut listed here is wired up in useGlobalShortcuts or, on a board, useBoardShortcuts. */
 export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: string; then?: boolean }[] }[] = [
   {
     title: 'General',
@@ -29,6 +29,18 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
     items: [
       { keys: ['B'], label: 'New board' },
       { keys: ['C'], label: 'New card' },
+    ],
+  },
+  {
+    title: 'On a board (card or list under the pointer)',
+    items: [
+      { keys: ['N'], label: 'Add a card to the list' },
+      { keys: ['E'], label: 'Quick edit the card' },
+      { keys: ['Space'], label: 'Join or leave the card' },
+      { keys: ['L'], label: 'Edit labels' },
+      { keys: ['D'], label: 'Edit dates' },
+      { keys: ['C'], label: 'Archive the card' },
+      { keys: ['F'], label: 'Filter cards' },
     ],
   },
 ];

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Board } from '@/api/types';
+import { completeStep } from '@/features/onboarding/store';
 import { boardPath } from '@/lib/utils';
 
 export interface RecentItem {
@@ -98,7 +99,10 @@ export const useUiStore = create<UiState>()(
       setCurrentWorkspace: (currentWorkspaceId) => set({ currentWorkspaceId }),
       toggleLabelNames: () => set((s) => ({ showLabelNames: !s.showLabelNames })),
       setSwimlanes: (boardId, value) => set((s) => ({ swimlanes: { ...s.swimlanes, [boardId]: value } })),
-      setBoardView: (key, view) => set((s) => ({ boardViews: { ...s.boardViews, [key]: view } })),
+      setBoardView: (key, view) => {
+        if (view !== 'board') completeStep('view');
+        set((s) => ({ boardViews: { ...s.boardViews, [key]: view } }));
+      },
       setDashboardTiles: (boardId, tiles) => set((s) => ({ dashboardTiles: { ...s.dashboardTiles, [boardId]: tiles } })),
       setTableLayout: (boardId, layout) => set((s) => ({ tableLayouts: { ...s.tableLayouts, [boardId]: layout } })),
     }),

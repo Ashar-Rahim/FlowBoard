@@ -61,6 +61,30 @@ async def test_foreign_origin_is_refused(board, member):
     assert not connected
 
 
+async def test_frontend_on_another_origin_is_allowed(board, member, settings):
+    """Frontend on app.example.com, API on api.example.com: CORS origins may connect."""
+    from channels.routing import URLRouter
+    from channels.security.websocket import OriginValidator
+
+    from apps.realtime.auth import JWTAuthMiddleware
+    from apps.realtime.routing import websocket_urlpatterns
+    from config.asgi import websocket_origins
+
+    settings.ALLOWED_HOSTS = ["api.example.com"]
+    settings.CORS_ALLOWED_ORIGINS = ["https://app.example.com"]
+    app = OriginValidator(JWTAuthMiddleware(URLRouter(websocket_urlpatterns)), websocket_origins())
+    path = f"/ws/boards/{board.id}/?token={token_for(member)}"
+
+    ok = WebsocketCommunicator(app, path, headers=[(b"origin", b"https://app.example.com")])
+    connected, _ = await ok.connect()
+    assert connected
+    await ok.disconnect()
+
+    other = WebsocketCommunicator(app, path, headers=[(b"origin", b"https://evil.example")])
+    connected, _ = await other.connect()
+    assert not connected
+
+
 async def test_token_expiry_closes_4401_unless_refreshed(board, member):
     short = token_for(member, timedelta(seconds=1))
     comm, _ = await board_socket(member, board, token=short)

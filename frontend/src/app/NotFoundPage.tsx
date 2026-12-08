@@ -1,4 +1,4 @@
-import { ArrowLeft, Home } from 'lucide-react';
+import { ArrowLeft, Home, Lock } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from '@/components/brand/logo';
 import { LostCardIllustration } from '@/components/illustrations';
@@ -10,12 +10,15 @@ interface NotFoundProps {
   embedded?: boolean;
   title?: string;
   description?: string;
+  /** The status shown above the title (403 for pages you can't open). */
+  code?: 404 | 403;
 }
 
 export function NotFoundPage({
   embedded,
   title = 'This card fell off the board',
   description = 'The page you’re looking for doesn’t exist, was moved, or you don’t have access to it.',
+  code = 404,
 }: NotFoundProps) {
   const navigate = useNavigate();
   const signedIn = useAuthStore((s) => s.status === 'authenticated');
@@ -23,9 +26,15 @@ export function NotFoundPage({
 
   const body = (
     <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 py-12 text-center">
-      <LostCardIllustration className="w-64 max-w-full" />
+      {code === 403 ? (
+        <span className="grid size-24 place-items-center rounded-full bg-warning-subtle text-warning-text">
+          <Lock className="size-10" aria-hidden />
+        </span>
+      ) : (
+        <LostCardIllustration className="w-64 max-w-full" />
+      )}
       <p className="mt-6 bg-gradient-to-br from-brand-500 to-brand-800 bg-clip-text text-sm font-semibold uppercase tracking-[0.2em] text-transparent">
-        Error 404
+        Error {code}
       </p>
       <h1 className="mt-2 text-2xl font-semibold text-primary sm:text-3xl">{title}</h1>
       <p className="mt-2 text-base text-secondary">{description}</p>

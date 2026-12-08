@@ -210,6 +210,7 @@ PREFERENCE_CHOICES = {
     "theme": {"light", "dark", "system"},
     "density": {"comfortable", "compact"},
     "reduce_motion": {True, False},
+    "label_patterns": {True, False},
 }
 
 

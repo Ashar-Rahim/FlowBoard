@@ -1,5 +1,5 @@
 import { Archive, ArrowRight, Calendar, ExternalLink, Flag, Tag, Users } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Card } from '@/api/types';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { archiveCard, updateCard } from './pending';
 import { DatesPicker, LabelPicker, MemberPicker, MovePicker, PriorityPicker } from './pickers';
+import { clearQuickEditRequest, useBoardKeys } from './shortcuts';
 import { useBoardStore } from './store';
 
 type Panel = 'main' | 'labels' | 'members' | 'dates' | 'move' | 'priority';
@@ -18,6 +19,14 @@ export function QuickEdit({ card, children }: { card: Card; children: ReactNode 
   const [title, setTitle] = useState(card.title);
   const boardId = useBoardStore((s) => s.boardId);
   const navigate = useNavigate();
+  const requested = useBoardKeys((s) => (s.quickEdit?.cardId === card.id ? s.quickEdit.panel : null));
+  useEffect(() => {
+    if (!requested) return;
+    clearQuickEditRequest();
+    setTitle(card.title);
+    setPanel(requested);
+    setOpen(true);
+  }, [requested, card.title]);
 
   const saveTitle = () => {
     const t = title.trim();

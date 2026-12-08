@@ -9,6 +9,7 @@ import { isLabelColor, labelClasses } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { PRIORITIES } from './card-utils';
 import { NONE, toggle, useBoardFilter, type DueFilter } from './filters';
+import { useBoardKeys } from './shortcuts';
 import { useFields, useLabels, useMembers } from './store';
 
 const DUE: { value: DueFilter; label: string }[] = [
@@ -46,10 +47,13 @@ export function FilterButton() {
   const labels = useLabels();
   const fields = useFields().filter((f) => f.type === 'dropdown' || f.type === 'checkbox' || f.type === 'text' || f.type === 'number');
 
+  const open = useBoardKeys((s) => s.filterOpen);
+  const setOpen = useBoardKeys((s) => s.setFilterOpen);
+
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className={cn('text-inherit hover:bg-white/20 hover:text-inherit', count && 'bg-white/20')}>
+        <Button variant="ghost" size="sm" aria-keyshortcuts="F" title="Filter cards (F)" className={cn('text-inherit hover:bg-white/20 hover:text-inherit', count && 'bg-white/20')}>
           <Filter />
           Filter
           {count > 0 && (

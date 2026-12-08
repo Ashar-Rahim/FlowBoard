@@ -2,6 +2,16 @@
 @import './tokens.css';
 @import './labels.css';
 
+/* Shown until Inter loads; metrics tuned to Inter so the swap doesn't shift the layout. */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Arial'), local('Helvetica'), local('Liberation Sans'), local('Arimo');
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+  size-adjust: 107.12%;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
